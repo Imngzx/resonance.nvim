@@ -172,7 +172,25 @@ function M.parse_config(config)
       end
     end
   end
-  config.plugin = plugins or {}
+  -- Copy the plugin list and each table member so internal lifecycle cleanup
+  -- (such as release_setups clearing .setup/.config) never mutates tables
+  -- owned by the caller.
+  local copied_plugins = {}
+  if plugins then
+    for i = 1, #plugins do
+      local entry = plugins[i]
+      if type(entry) == 'table' then
+        local member_copy = {}
+        for k, v in pairs(entry) do
+          member_copy[k] = v
+        end
+        copied_plugins[i] = member_copy
+      else
+        copied_plugins[i] = entry
+      end
+    end
+  end
+  config.plugin = copied_plugins
 
   return config
 end

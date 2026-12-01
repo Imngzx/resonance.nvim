@@ -305,6 +305,31 @@ test.run_suite('resonance.behavior.arch', {
       test.assert_eq(ran, 1, 'the setup did not run exactly once')
     end,
   },
+
+  {
+    name = 'arch: release_setups does not mutate caller-owned member tables',
+    fn = function()
+      test.stub_pack()
+      local calls = 0
+      local member_setup = function() calls = calls + 1 end
+      local member = {
+        src = 'https://github.com/test/arch-caller-member',
+        setup = member_setup,
+      }
+
+      _G.resonance.load({
+        plugin = { member },
+        event = { 'User', pattern = 'ResonanceArchCallerMember' },
+      })
+
+      api.nvim_exec_autocmds('User', { pattern = 'ResonanceArchCallerMember', modeline = false })
+      vim.wait(200)
+
+      test.assert_eq(calls, 1, 'member setup did not run')
+      test.assert_eq(member.setup, member_setup,
+        'caller member.setup was mutated by release_setups')
+    end,
+  },
 })
 
 test.print_summary()

@@ -8,7 +8,7 @@ first time (or coming back after a break).
 - `ARCHITECTURE.md` is the short reference of the layers and flows.
 - This file is the **story**: what happens, in what order, and in which file.
 
-Everything here was checked against the source on 2026-11-20. If this file
+Everything here was checked against the source on 2026-12-01. If this file
 and the source disagree, the source is right.
 
 ---
@@ -65,12 +65,14 @@ lua/resonance/
   scanner.lua       read-only list of installed plugins (for the panel and stats)
   scandir.lua       import(): read a folder of spec files
   loader/
-    init.lua        load(spec), load_now, install, dependencies, setup order
+    init.lua        load(spec), load_now, dependencies, lifecycle delegates
+    pack.lua        vim.pack install, :packadd, plugin-dir cache (lazy)
+    setup.lua       build-wait and deferred setup() orchestration (lazy)
     spec.lua        turn the user's spec into one normal shape
     triggers.lua    create the stubs (event / cmd / keys / ft)
     replay.lua      event tracker + the two replays
     build.lua       build ACTIONS: run the command, marker file, PackChanged
-    dag.lua         data for the panel's dependency view
+    dag.lua         data for the panel's dependency view (lazy)
   ui/
     init.lua        open the window, bind the keys
     state.lua       the one state table of the panel
@@ -145,7 +147,7 @@ runs inside a `VimEnter` handler, and autocommands do not nest). If
 
 ## 5. Story 2: `load(spec)` — registering, not loading
 
-`loader/init.lua:501`. Nothing is installed here. The spec is only
+`loader/init.lua` (`M.load`). Nothing is installed here. The spec is only
 **registered**.
 
 1. **List or single?** `spec.is_plugin_list`: a table whose `[1]` is a
@@ -201,7 +203,7 @@ Details worth knowing:
 
 ## 6. Story 3: a trigger fires — `load_now`
 
-`loader/init.lua:767`. This is the heart of the plugin.
+`loader/init.lua` (`load_now`). This is the heart of the plugin.
 
 ```text
 trigger fires
@@ -212,11 +214,11 @@ trigger fires
 3. already loaded? → return
 4. snapshot the augroups (for the replay, step 11)
 5. load dependencies ── fails? → stop, report, stay unloaded
-6. pack.add(members, { load = false })  ── fails? → stop, report
-7. check every member's directory really exists
+6. pack.add(members, { load = false })  ── fails? → stop, report  (loader/pack.lua)
+7. check every member's directory really exists                   (loader/pack.lua)
 8. remove command stubs
-9. :packadd each member ── fails? → stop, report, stay unloaded
-10. start builds, then run setup() in order  (see Story 5)
+9. :packadd each member ── fails? → stop, report, stay unloaded   (loader/pack.lua)
+10. start builds, then run setup() in order  (loader/setup.lua, see Story 5)
 11. remove the remaining stubs, record the load time, replay
 ```
 
@@ -357,7 +359,7 @@ called:
   success/failure notification.
 
 **Setup waits for the build.** A plugin must not be set up on a half-built
-tree. In `setup_members` (`loader/init.lua:688`):
+tree. In `setup_members` (`loader/setup.lua`):
 
 - Members listed before the first building member are set up now.
 - From that member on, everybody waits (to keep the order):
@@ -473,7 +475,8 @@ Always go through `utils.get_pack()`; never read `vim.pack` directly.
 |---|---|
 | understand a spec field | `loader/spec.lua` `parse_config` |
 | add a trigger type | `loader/triggers.lua` `register_all` |
-| change the load order / setup order | `loader/init.lua` `load_now`, `setup_members` |
+| change the load order / setup order | `loader/init.lua` `load_now` + `loader/setup.lua` `setup_members` |
+| install / `:packadd` / plugin-dir cache | `loader/pack.lua` |
 | debug "handler ran twice" or "plugin missed the file" | `loader/replay.lua` |
 | debug "build runs every startup" | marker: `loader/build.lua` `check_and_build`, `mark_build_success` |
 | debug "build never finishes" | `builds.lua` state + locks; `builds.status(name)` |
@@ -503,6 +506,6 @@ test/dev_env.sh nvim                     # an isolated Neovim to play in
 
 - The tests run against a **copy** installed under `.dev/`, never against
   your real config. `test/dev_env.sh test` syncs the copy first.
-- 374 tests passed on 2026-11-20.
+- 408 tests passed on 2026-12-01.
 - The editing rules (red lines, code style, commit rules) are in
   `AGENTS.md`. Read §2 before changing anything.

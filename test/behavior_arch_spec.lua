@@ -27,6 +27,8 @@ local function unload_control_plane()
     end
   end
   package.loaded['resonance.loader'] = nil
+  package.loaded['resonance.loader.pack'] = nil
+  package.loaded['resonance.loader.setup'] = nil
   package.loaded['resonance.loader.spec'] = nil
   package.loaded['resonance.loader.triggers'] = nil
   package.loaded['resonance.loader.build'] = nil
@@ -328,6 +330,72 @@ test.run_suite('resonance.behavior.arch', {
       test.assert_eq(calls, 1, 'member setup did not run')
       test.assert_eq(member.setup, member_setup,
         'caller member.setup was mutated by release_setups')
+    end,
+  },
+
+  {
+    name = 'arch: loader.pack is lazily required',
+    fn = function()
+      unload_control_plane()
+      local loader = require('resonance.loader')
+      loader.setup()
+
+      loader.load({
+        src = 'https://github.com/test/arch-lazy-pack',
+        event = { 'User', pattern = 'ResonanceArchLazyPack' },
+        setup = function() end,
+      })
+
+      test.assert_false(loader.installing(), 'installing() should return false before pack loads')
+      local called = false
+      loader.after_installs(function() called = true end)
+      test.assert_true(called, 'after_installs() should invoke immediately before pack loads')
+      loader._reset()
+
+      test.assert_nil(package.loaded['resonance.loader.pack'],
+        'setup/load/installing/after_installs/_reset force-loaded resonance.loader.pack')
+
+      local dir = loader.get_plugin_dir('resonance.nvim')
+      test.assert_not_nil(dir, 'get_plugin_dir did not resolve resonance.nvim')
+      test.assert_not_nil(package.loaded['resonance.loader.pack'],
+        'get_plugin_dir did not load resonance.loader.pack')
+    end,
+  },
+
+  {
+    name = 'arch: loader.setup is lazily required until first load_now',
+    fn = function()
+      unload_control_plane()
+      test.stub_pack()
+      local loader = require('resonance.loader')
+      loader.setup()
+
+      local ran = 0
+      loader.load({
+        src = 'https://github.com/test/arch-lazy-setup',
+        event = { 'User', pattern = 'ResonanceArchLazySetup' },
+        setup = function() ran = ran + 1 end,
+      })
+
+      test.assert_nil(package.loaded['resonance.loader.setup'],
+        'setup()/load() force-loaded resonance.loader.setup')
+
+      loader._reset()
+      test.assert_nil(package.loaded['resonance.loader.setup'],
+        '_reset() force-loaded resonance.loader.setup')
+
+      loader.load({
+        src = 'https://github.com/test/arch-lazy-setup-fire',
+        event = { 'User', pattern = 'ResonanceArchLazySetupFire' },
+        setup = function() ran = ran + 1 end,
+      })
+      test.assert_nil(package.loaded['resonance.loader.setup'],
+        'second load() force-loaded resonance.loader.setup')
+
+      api.nvim_exec_autocmds('User', { pattern = 'ResonanceArchLazySetupFire', modeline = false })
+      test.assert_not_nil(package.loaded['resonance.loader.setup'],
+        'load_now() did not load resonance.loader.setup')
+      test.assert_eq(ran, 1, 'setup() did not run on load_now()')
     end,
   },
 })

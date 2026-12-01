@@ -12,13 +12,17 @@ init.lua (public API)
    ▼                                           ▼
 loader/  ── control plane ──┐            ui/  ── read-only panel
   init     load, load_now,  │              init    window, keymaps
-           install, deps    │              state   singleton st.state
-  spec     normalize a spec │              render  full rebuild + spinner line
-  triggers event/cmd/keys/ft│              actions fetch, update, checkout, uninstall
-  replay   event tracker,   │                 │
+           deps, lifecycle  │              state   singleton st.state
+  pack     vim.pack,:packadd│ (lazy)       render  full rebuild + spinner line
+           dir cache        │              actions fetch, update, checkout, uninstall
+  setup    build-wait,      │ (lazy)          │
+           setup() order    │                 │
+  spec     normalize a spec │                 │
+  triggers event/cmd/keys/ft│                 ▼
+  replay   event tracker,   │            scanner.lua ── read-only discovery
            replay           │                 │
-  build    markers, run cmds│                 ▼
-  dag      panel's DAG data │            scanner.lua ── read-only discovery
+  build    markers, run cmds│                 │
+  dag      panel's DAG data │ (lazy)          │
    │                        │                 │
    ▼                        ▼                 ▼
 builds.lua (build state)   registry.lua (pure shared data)  ◄── both sides
@@ -37,7 +41,9 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
   hand. Not to be confused with `scanner.lua`, which lists *installed*
   plugins for the panel.
 - The loader installs its autocmds the first time it is used (`setup()` or
-  `load()`), never at require time.
+  `load()`), never at require time. `loader/pack.lua`, `loader/setup.lua`,
+  and `loader/dag.lua` are loaded lazily on first use (never during
+  `setup()` or plain `load()` without builds).
 
 ## Flow 0: startup and `VeryLazy`
 
@@ -51,8 +57,10 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
   handler has registered its triggers, and a scheduled replay would run
   after the `once` triggers were consumed.
 - It waits for running installs: if `loader.installing()`, it queues
-  itself with `loader.after_installs()`. `pack_install` counts the
-  installs and schedules the queue when the count drops to zero.
+  itself with `loader.after_installs()`. `pack_install` in
+  `loader/pack.lua` counts the installs and schedules the queue when the
+  count drops to zero (`installing()`/`after_installs()` guard on
+  `package.loaded` so they never force-load `pack.lua`).
 - A `fired` flag keeps it to one fire even if both paths reach it. A
   generation counter, bumped by `_reset()`, makes callbacks armed by an
   older module instance do nothing (the test runner builds one per test).
@@ -91,11 +99,13 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
    its own `load_now`. Any other dependency is installed with
    `pack.add(..., { load = false })` and then `:packadd`ed. If a dependency
    fails, the parent is aborted.
-3. Install the members with `pack.add` inside `pcall`. Then confirm on disk
-   that each directory exists, because `:packadd` reports success for a
-   plugin that is not installed.
-4. Remove the command stubs, then `:packadd` each member.
-5. Builds and setups. Each member's `setup` runs exactly once:
+3. Install the members with `pack.add` inside `pcall` (`loader/pack.lua`).
+   Then confirm on disk that each directory exists, because `:packadd`
+   reports success for a plugin that is not installed.
+4. Remove the command stubs, then `:packadd` each member
+   (`loader/pack.lua`).
+5. Builds and setups (`loader/setup.lua`, loaded on first `load_now()`).
+   Each member's `setup` runs exactly once:
    - Members listed before the first one with a running build are set up
      immediately.
    - The members from that one onward wait:

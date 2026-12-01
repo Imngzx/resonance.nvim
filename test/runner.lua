@@ -90,7 +90,8 @@ end
 local MODULE_FILES = {
   'init.lua', 'scanner.lua', 'utils.lua', 'registry.lua', 'builds.lua',
   'scandir.lua',
-  'loader/init.lua', 'loader/spec.lua', 'loader/triggers.lua',
+  'loader/init.lua', 'loader/pack.lua', 'loader/setup.lua',
+  'loader/spec.lua', 'loader/triggers.lua',
   'loader/build.lua', 'loader/dag.lua', 'loader/replay.lua',
   'ui/init.lua', 'ui/state.lua', 'ui/render.lua', 'ui/actions.lua',
 }
@@ -289,6 +290,8 @@ local function reset_state()
   if state._reset then state._reset() end
   package.loaded['resonance'] = nil
   package.loaded['resonance.loader'] = nil
+  package.loaded['resonance.loader.pack'] = nil
+  package.loaded['resonance.loader.setup'] = nil
   -- The loader's state lives partly in the replay module, which holds the
   -- fired state. Kept across tests, it would keep the fired state after
   -- the reset.

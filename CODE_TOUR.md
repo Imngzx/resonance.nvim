@@ -331,8 +331,8 @@ called:
 
 **What is a build?**
 
-- A string → `sh -c <string>` in the plugin directory. At most
-  `build.concurrency` (default 2) of these run at once.
+- A string → `sh -c <string>` (`cmd /c <string>` on Windows) in the plugin
+  directory. At most `build.concurrency` (default 2) of these run at once.
 - A function → called with the directory. If it returns something with
   `:wait()` (a `vim.system` object) or `:await()` (a promise), the build
   waits for it. Lua hooks are not counted in the concurrency limit.

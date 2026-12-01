@@ -31,9 +31,12 @@ M.is_windows = function() return jit.os == 'Windows' end
 ---@param path string
 ---@return boolean ok
 function M.mkdir_p(path)
+  path = string_gsub(path, '\\', '/')
   if uv_fs_stat(path) then return true end
   local parent = string_match(path, '^(.+)/[^/]+/*$')
-  if parent and not uv_fs_stat(parent) then M.mkdir_p(parent) end
+  if parent and not string_match(parent, '^[A-Za-z]:$') and not uv_fs_stat(parent) then
+    M.mkdir_p(parent)
+  end
   -- EEXIST is a win: another session created it in between.
   local ok, err = uv_fs_mkdir(path, 493)
   return ok and true or (type(err) == 'string' and string_find(err, 'EEXIST', 1, true) ~= nil)

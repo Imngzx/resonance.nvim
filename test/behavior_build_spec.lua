@@ -552,6 +552,19 @@ test.run_suite('resonance.behavior.build', {
     end,
   },
 
+  {
+    name = 'build: utils.mkdir_p creates nested directories with backslash separators',
+    fn = function()
+      local utils = require('resonance.utils')
+      local base = vim.fn.tempname()
+      local nested_backslash = base .. '\\sub1\\sub2'
+      local ok = utils.mkdir_p(nested_backslash)
+      test.assert_true(ok, 'mkdir_p failed on backslash path')
+      test.assert_not_nil(vim.uv.fs_stat(base .. '/sub1/sub2'),
+        'mkdir_p did not create nested directories')
+    end,
+  },
+
 })
 
 test.print_summary()

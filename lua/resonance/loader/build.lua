@@ -498,6 +498,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
           end
         end
       else
+        local shell_cmd = utils.is_windows() and { 'cmd', '/c', build_task } or { 'sh', '-c', build_task }
         local obj = get_semaphore():with(function()
           -- The build may have timed out while queued for a concurrency slot.
           -- Do not spawn the command after it has already settled and released
@@ -509,7 +510,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
           -- lua-language-server cannot resolve the variadic return of
           -- semaphore:with(), so the value is cast on the way out.
           ---@diagnostic disable-next-line: return-type-mismatch
-          return run_command({ 'sh', '-c', build_task }, { cwd = dir, text = true }, function(handle)
+          return run_command(shell_cmd, { cwd = dir, text = true }, function(handle)
             -- The handle is kept so the hard timeout can kill the child,
             -- and the PID is recorded as soon as the child exists, so the
             -- lock file names a process that can be probed for liveness.

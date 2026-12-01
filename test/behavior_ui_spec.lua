@@ -1296,6 +1296,22 @@ test.run_suite('resonance.behavior.ui', {
       api.nvim_win_close(win, true)
     end,
   },
+
+  {
+    name = 'ui.open: clears stale fetch_errors from a previous session',
+    fn = function()
+      local l = live()
+      l.state.state.fetch_errors['stale-plug'] = 'fatal: old error'
+
+      l.resonance.open_ui()
+      test.assert_nil(l.state.state.fetch_errors['stale-plug'],
+        'stale fetch_errors survived UI reopen')
+
+      if l.state.state.win and api.nvim_win_is_valid(l.state.state.win) then
+        api.nvim_win_close(l.state.state.win, true)
+      end
+    end,
+  },
 })
 
 test.print_summary()

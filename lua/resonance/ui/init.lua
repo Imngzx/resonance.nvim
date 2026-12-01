@@ -195,7 +195,7 @@ function M.open(ui_config)
   vbo[st.state.buf].bufhidden = 'wipe'
 
   st.state.win_width = math_floor(vim_o.columns * ui_config.width)
-  st.state.updates, st.state.commits = {}, {}
+  st.state.updates, st.state.commits, st.state.fetch_errors = {}, {}, {}
   -- The expanded rows and their details belong to the UI that was open
   -- before. They were left behind, so a reopened UI showed rows still
   -- expanded, and the details of a row were not fetched again: the stale

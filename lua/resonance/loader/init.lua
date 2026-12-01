@@ -393,6 +393,22 @@ local function leave_path(visiting_path, path_order, name)
   end
 end
 
+-- Add an installed opt plugin to runtimepath and source its plugin/ scripts.
+-- E919 ("Directory not found in 'packpath': pack/*/opt/...") is ignored
+-- because is_installed() has already verified the directory exists on disk
+-- (e.g. a start/ plugin or a directory outside pack/*/opt/). Any other
+-- error -- such as a Lua or Vimscript error inside plugin/*.lua -- aborts
+-- the load so setup() does not run against a broken plugin.
+---@param name string
+---@return boolean ok, string|nil err
+local function packadd_plugin(name)
+  local ok, err = pcall(nvim_cmd, { cmd = 'packadd', args = { name } }, {})
+  if ok then return true, nil end
+  local msg = tostring(err)
+  if msg:find('E919', 1, true) then return true, nil end
+  return false, msg
+end
+
 -- Load a spec's dependencies: a dependency with a spec of its own through
 -- that spec's loader, any other one installed and added directly.
 ---@return string|nil err why a dependency failed; nil when all loaded
@@ -421,7 +437,10 @@ local function load_dependencies(parsed_deps, visiting_path)
         return 'Dependency install failed for ' .. dep.name ..
           ': plugin directory not found'
       end
-      pcall(nvim_cmd, { cmd = 'packadd', args = { dep.name } })
+      local packadd_ok, packadd_err = packadd_plugin(dep.name)
+      if not packadd_ok then
+        return 'Dependency packadd failed for ' .. dep.name .. ': ' .. packadd_err
+      end
     end
   end
   return nil
@@ -876,7 +895,12 @@ function M.load(config)
     run_teardown(trigger_teardown_before_setup)
 
     for i = 1, #parsed_names do
-      pcall(nvim_cmd, { cmd = 'packadd', args = { parsed_names[i] } })
+      if not member_loaded[i] then
+        local packadd_ok, packadd_err = packadd_plugin(parsed_names[i])
+        if not packadd_ok then
+          return fail_install('Failed to load ' .. parsed_names[i] .. ': ' .. packadd_err)
+        end
+      end
     end
 
     setup_members(member_loaded, start_builds(parsed_names), user_initiated)

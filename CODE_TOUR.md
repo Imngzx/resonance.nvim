@@ -215,7 +215,7 @@ trigger fires
 6. pack.add(members, { load = false })  ── fails? → stop, report
 7. check every member's directory really exists
 8. remove command stubs
-9. :packadd each member
+9. :packadd each member ── fails? → stop, report, stay unloaded
 10. start builds, then run setup() in order  (see Story 5)
 11. remove the remaining stubs, record the load time, replay
 ```

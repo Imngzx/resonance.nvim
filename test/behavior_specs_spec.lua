@@ -370,4 +370,49 @@ test.run_suite('resonance.behavior.specs', {
       test.assert_false(noticed(notices, 'E492'), 'the missing command was run anyway: ' .. vim.inspect(notices))
     end,
   },
+
+  {
+    name = 'specs: a packadd error stops setup and leaves the plugin unloaded',
+    fn = function()
+      local pack_root = vim.fn.tempname()
+      local plug_name = fresh('packadd-broken')
+      local plug_dir = pack_root .. '/pack/core/opt/' .. plug_name
+      vim.fn.mkdir(plug_dir .. '/plugin', 'p')
+      vim.fn.writefile({ "error('boom in plugin startup')" }, plug_dir .. '/plugin/start.lua')
+      local saved_packpath = vim.o.packpath
+      vim.opt.packpath:prepend(pack_root)
+
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+      rawset(vim, 'pack', {
+        add = function() end,
+        get = function()
+          return { { path = plug_dir, spec = { name = plug_name } } }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local setup_ran = false
+      local ev_pat = 'PackaddBroken' .. run_id:sub(-5)
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. plug_name,
+        event = { 'User', pattern = ev_pat },
+        setup = function() setup_ran = true end,
+      })
+
+      local notices = capture_and_wait(function()
+        api.nvim_exec_autocmds('User', { pattern = ev_pat, modeline = false })
+      end, 100)
+
+      utils.restore_pack(orig_pack)
+      vim.o.packpath = saved_packpath
+
+      test.assert_false(setup_ran, 'setup() ran despite :packadd failing')
+      local st = _G.loader._internal.plugin_state[plug_name]
+      test.assert_false(st and st.loaded, 'plugin was marked loaded despite :packadd failing')
+      test.assert_true(noticed(notices, plug_name), 'plugin name missing from error: ' .. vim.inspect(notices))
+      test.assert_true(noticed(notices, 'boom in plugin startup'),
+        'original packadd error missing: ' .. vim.inspect(notices))
+    end,
+  },
 })

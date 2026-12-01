@@ -8,6 +8,7 @@ local fs_scandir_next = uv.fs_scandir_next
 local fn_stdpath = vim.fn.stdpath
 local nvim_list_runtime_paths = vim.api.nvim_list_runtime_paths
 local string_lower = string.lower
+local string_gsub = string.gsub
 
 -- The load times live in the registry, so the loader can record them
 -- without the scanner having to require the loader.
@@ -159,15 +160,16 @@ function M.get_info(opts)
 
         plugins.name[total_count] = name
         plugins.path[total_count] = p.path
+        local norm_path = utils.fast_normalize(p.path)
         local is_disabled = disabled_plugins[name] ~= nil
-        local is_loaded = not is_disabled and loaded_set[utils.fast_normalize(p.path)] or false
+        local is_loaded = not is_disabled and loaded_set[norm_path] or false
         plugins.loaded[total_count] = is_loaded
         plugins.disabled[total_count] = is_disabled
         plugins.rev[total_count] = p.rev
         plugins.rev_to[total_count] = info_mode and p.rev_to or nil
         plugins.manifest[total_count] = info_mode and p.manifest or nil
 
-        local path_lower = string_lower(p.path)
+        local path_lower = string_lower(string_gsub(norm_path, '\\', '/'))
         if path_lower:match('/core/opt/') then
           plugins.type[total_count] = 'opt'
         elseif path_lower:match('/core/start/') then

@@ -232,6 +232,41 @@ test.run_suite('resonance.scanner', {
       package.loaded['resonance.scanner'] = nil
     end,
   },
+
+  {
+    name = 'get_info: classifies backslash opt paths as opt (Windows)',
+    fn = function()
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            {
+              path = 'C:\\Users\\dev\\AppData\\Local\\nvim-data\\site\\pack\\core\\opt\\win-opt-plug',
+              spec = { name = 'win-opt-plug' },
+            },
+            {
+              path = 'C:\\Users\\dev\\AppData\\Local\\nvim-data\\site\\pack\\core\\start\\win-start-plug',
+              spec = { name = 'win-start-plug' },
+            },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local live_scanner = require('resonance.scanner')
+      local info = live_scanner.get_info()
+      local types = {}
+      for i = 1, info.total do
+        types[info.plugins.name[i]] = info.plugins.type[i]
+      end
+
+      utils.restore_pack(orig_pack)
+
+      test.assert_eq(types['win-opt-plug'], 'opt')
+      test.assert_eq(types['win-start-plug'], 'start')
+    end,
+  },
 })
 
 test.print_summary()

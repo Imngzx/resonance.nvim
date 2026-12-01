@@ -402,10 +402,15 @@ function M.register_keys(config, load_now, name)
       stub_callback = function()
         pcall(del_keymap, mode, lhs, is_buffer and { buf = target_buf } or {})
 
-        -- The plugin may already be loaded -- another trigger of the same
-        -- spec may have loaded it first. load_now returns without loading
-        -- anything in that case, and the mapping still has to be restored.
-        load_now(USER_ACTION)
+        -- A failed load (an install or packadd error) leaves nothing to run.
+        -- Put the loading stub back so the keymap can be retried later
+        -- instead of executing rhs or permanently bypassing the loader.
+        if load_now(USER_ACTION) == false then
+          if not is_buffer or api.nvim_buf_is_valid(target_buf) then
+            pcall(set_keymap, mode, lhs, stub_callback, opts)
+          end
+          return
+        end
 
         if rhs then
           if type(rhs) == 'function' then

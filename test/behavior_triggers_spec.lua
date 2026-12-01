@@ -744,6 +744,48 @@ test.run_suite('resonance.behavior.triggers', {
         "the default completion was left on a command that takes no arguments")
     end,
   },
+
+  {
+    name = 'triggers: a keymap whose load fails restores its stub and retries cleanly',
+    fn = function()
+      local should_fail = true
+      test.stub_pack({
+        add_error = function() return should_fail end,
+        add_error_message = 'simulated install failure',
+      })
+
+      local rhs_calls = 0
+      local lhs = '<Plug>(ResonanceRetryKey)'
+      pcall(vim.keymap.del, 'n', lhs)
+
+      _G.resonance.load({
+        src = 'https://github.com/test/keymap-retry-plugin',
+        keys = { { 'n', lhs, function() rhs_calls = rhs_calls + 1 end } },
+      })
+
+      local function find_cb()
+        for _, m in ipairs(api.nvim_get_keymap('n')) do
+          if m.lhs == lhs then return m.callback end
+        end
+        return nil
+      end
+
+      local stub_cb = find_cb()
+      test.assert_not_nil(stub_cb, 'keymap stub was not registered')
+
+      -- First press: install fails -> RHS must not run and stub must be restored.
+      stub_cb()
+      test.assert_eq(rhs_calls, 0, 'RHS executed even though load failed')
+      test.assert_eq(find_cb(), stub_cb, 'keymap stub was not restored after failed load')
+
+      -- Second press: install succeeds -> RHS runs once.
+      should_fail = false
+      find_cb()()
+      test.assert_eq(rhs_calls, 1, 'RHS did not run on successful retry')
+
+      pcall(vim.keymap.del, 'n', lhs)
+    end,
+  },
 })
 
 test.print_summary()

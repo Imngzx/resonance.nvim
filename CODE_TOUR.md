@@ -183,7 +183,7 @@ runs inside a `VimEnter` handler, and autocommands do not nest). If
 | `event` | `once` autocmd(s) in the trigger group. Native events share one autocmd per pattern; each `User` event gets its own. | Calls `load_now(ev)`. |
 | `ft` | One `FileType` autocmd in the trigger group. | Calls `load_now(ev)`. |
 | `cmd` | A real user command with permissive options. | Deletes itself, calls `load_now`, then runs the real command with the same args, bang, range and modifiers. If the load failed, the stub is put back. |
-| `keys` | A real keymap. | Deletes itself, calls `load_now`, then runs the `rhs` (or feeds the same key again if there is no `rhs`, so the plugin's own mapping answers). |
+| `keys` | A real keymap. | Deletes itself, calls `load_now`, then runs the `rhs` (or feeds the same key again if there is no `rhs`, so the plugin's own mapping answers). If the load failed, the stub is put back. |
 
 Details worth knowing:
 

@@ -9,7 +9,7 @@ local h = dofile('test/helpers.lua')
 local capture_and_wait = h.capture_and_wait
 local noticed = h.noticed
 
-local run_id = tostring(vim.uv.hrtime())
+local run_id = string.format('%.0f', vim.uv.hrtime())
 local function fresh(label)
   return label .. '-' .. run_id
 end

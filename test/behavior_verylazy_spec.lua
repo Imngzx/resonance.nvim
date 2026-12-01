@@ -15,7 +15,7 @@ local capture_and_wait = h.capture_and_wait
 local noticed = h.noticed
 
 -- A name no other test uses, so a trigger group or a spec never collides.
-local run_id = tostring(vim.uv.hrtime())
+local run_id = string.format('%.0f', vim.uv.hrtime())
 local function fresh(label)
   return label .. '-' .. run_id
 end

@@ -844,7 +844,7 @@ test.run_suite('resonance.loader.build', {
           :format(running, running, log, running)
         local names, done = {}, 0
         for i = 1, 3 do
-          names[i] = ('concurrency-%d-%d-%d'):format(limit, i, uv.hrtime())
+          names[i] = ('concurrency-%d-%d-%.0f'):format(limit, i, uv.hrtime())
           build.run_build(names[i], root, cmd, 'hash1', function() done = done + 1 end)
         end
         vim.wait(5000, function() return done == 3 end)

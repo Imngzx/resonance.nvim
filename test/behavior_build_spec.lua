@@ -33,7 +33,7 @@ end
 -- So every test uses a name of its own, and the marker is removed before
 -- the test starts. The name is unique per run as well: two runs in
 -- parallel would otherwise share a marker.
-local run_id = tostring(vim.uv.hrtime()) .. '-' .. tostring(vim.uv.getpid())
+local run_id = string.format('%.0f-%d', vim.uv.hrtime(), vim.uv.getpid())
 
 local function fresh_name(label)
   return label .. '-' .. run_id
@@ -413,7 +413,7 @@ test.run_suite('resonance.behavior.build', {
       local stub = test.stub_pack()
       local plugin = fresh_name('build-fail-once')
       clear_marker(plugin)
-      local pattern = 'BuildFailOnce' .. tostring(vim.uv.hrtime()):sub(-5)
+      local pattern = 'BuildFailOnce' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
       _G.resonance.load({
         src = 'https://github.com/test/' .. plugin,
         event = { 'User', pattern = pattern },
@@ -445,7 +445,7 @@ test.run_suite('resonance.behavior.build', {
       builds.finish(plugin, false, 'failed earlier in this session')
       local calls = 0
       local setup_ran = false
-      local cmd = 'BuildFailedBefore' .. tostring(vim.uv.hrtime()):sub(-5)
+      local cmd = 'BuildFailedBefore' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
       _G.resonance.load({
         src = 'https://github.com/test/' .. plugin,
         cmd = cmd,

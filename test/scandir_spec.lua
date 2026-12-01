@@ -55,7 +55,7 @@ end
 local uniq = 0
 local function modname()
   uniq = uniq + 1
-  return 'rs_import_' .. uniq .. '_' .. uv.hrtime()
+  return string.format('rs_import_%d_%.0f', uniq, uv.hrtime())
 end
 
 test.run_suite('resonance.import', {

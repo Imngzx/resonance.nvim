@@ -624,12 +624,20 @@ function M.load(config)
   -- The command stubs have to go before the plugin's setup runs. A stub is
   -- a real user command, so it owns the name: the plugin's own
   -- nvim_create_user_command() for that name would fail while the stub is
-  -- still there.
+  -- still there. If :packadd fails, the matching restore callbacks put the
+  -- stubs back so sibling or non-trigger commands are not permanently lost.
   local trigger_teardown_before_setup = {}
+  local trigger_restore_before_setup = {}
 
   local function run_teardown(list)
     for i = 1, #list do
       pcall(list[i])
+      list[i] = nil
+    end
+  end
+
+  local function clear_list(list)
+    for i = 1, #list do
       list[i] = nil
     end
   end
@@ -959,16 +967,24 @@ function M.load(config)
     -- either way nvim_create_user_command() fails while the stub holds
     -- the name. The command would then be gone once the stub was torn
     -- down.
-    run_teardown(trigger_teardown_before_setup)
+    for i = 1, #trigger_teardown_before_setup do
+      pcall(trigger_teardown_before_setup[i])
+    end
 
     for i = 1, #parsed_names do
       if not member_loaded[i] then
         local packadd_ok, packadd_err = packadd_plugin(parsed_names[i])
         if not packadd_ok then
+          for j = 1, #trigger_restore_before_setup do
+            pcall(trigger_restore_before_setup[j])
+          end
           return fail_install('Failed to load ' .. parsed_names[i] .. ': ' .. packadd_err)
         end
       end
     end
+
+    clear_list(trigger_teardown_before_setup)
+    clear_list(trigger_restore_before_setup)
 
     setup_members(member_loaded, start_builds(parsed_names), user_initiated, pending_deps)
 
@@ -1014,10 +1030,10 @@ function M.load(config)
   -- Register the triggers in a group named after the plugin, so the replay
   -- can address them individually and exclude the ones that already ran.
   --
-  -- register_all returns two lists: the command stubs, which have to go
-  -- before the plugin is loaded, and everything else, which is torn down
-  -- once it has loaded.
-  trigger_teardown_before_setup, trigger_teardown =
+  -- register_all returns three lists: the command stubs to remove before
+  -- :packadd, everything else to tear down once loaded, and restore
+  -- callbacks to put the command stubs back if :packadd fails.
+  trigger_teardown_before_setup, trigger_teardown, trigger_restore_before_setup =
     triggers.register_all(config, load_now, triggers.trigger_group(group_name), group_name)
 
   -- The spec's startup event is over, so it loads now instead of never. On

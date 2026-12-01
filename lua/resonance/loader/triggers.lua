@@ -174,8 +174,10 @@ end
 ---@param load_now function
 ---@param before_setup? function[] list the removal callback is added to, for
 ---   stubs that must go before the plugin's setup runs
+---@param restore_before_setup? function[] list the restore callback is added to,
+---   so stubs removed before :packadd can be put back if :packadd fails
 ---@return function[] teardown callbacks that remove the registered commands
-function M.register_cmd(config, load_now, before_setup)
+function M.register_cmd(config, load_now, before_setup, restore_before_setup)
   local teardown = {}
   if not config.cmd then return teardown end
 
@@ -269,8 +271,16 @@ function M.register_cmd(config, load_now, before_setup)
       local remove = function()
         pcall(del_user_command, cmd)
       end
+      local restore = function()
+        if vim.fn.exists(':' .. cmd) ~= 2 then
+          pcall(create_user_command, cmd, stub, cmd_opts)
+        end
+      end
       if before_setup then
         before_setup[#before_setup + 1] = remove
+        if restore_before_setup then
+          restore_before_setup[#restore_before_setup + 1] = restore
+        end
       else
         teardown[#teardown + 1] = remove
       end
@@ -473,8 +483,11 @@ end
 ---@return function[] before_setup teardown callbacks that must run before the
 ---   plugin's setup, because they hold a name the plugin wants to define
 ---@return function[] teardown callbacks that remove every registered trigger
+---@return function[] restore_before_setup callbacks that put before_setup stubs
+---   back if :packadd fails
 function M.register_all(config, load_now, group, name)
   local before_setup = {}
+  local restore_before_setup = {}
   local teardown = {}
 
   local function collect(list)
@@ -487,13 +500,13 @@ function M.register_all(config, load_now, group, name)
   -- a real user command, so it owns the name: the plugin's own
   -- nvim_create_user_command() for that name would fail, and the command
   -- would be gone once the stub was torn down.
-  collect(M.register_cmd(config, load_now, before_setup))
+  collect(M.register_cmd(config, load_now, before_setup, restore_before_setup))
 
   collect(M.register_event(config, load_now, group, name))
   collect(M.register_keys(config, load_now, name))
   collect(M.register_ft(config, load_now, group))
 
-  return before_setup, teardown
+  return before_setup, teardown, restore_before_setup
 end
 
 return M

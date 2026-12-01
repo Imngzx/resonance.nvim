@@ -764,8 +764,9 @@ test.run_suite('resonance.behavior.triggers', {
       })
 
       local function find_cb()
-        for _, m in ipairs(api.nvim_get_keymap('n')) do
-          if m.lhs == lhs then return m.callback end
+        local maps = api.nvim_get_keymap('n')
+        for i = 1, #maps do
+          if maps[i].lhs == lhs then return maps[i].callback end
         end
         return nil
       end

@@ -415,4 +415,52 @@ test.run_suite('resonance.behavior.specs', {
         'original packadd error missing: ' .. vim.inspect(notices))
     end,
   },
+
+  {
+    name = 'specs: sibling cmd stubs are restored when packadd fails',
+    fn = function()
+      local pack_root = vim.fn.tempname()
+      local plug_name = fresh('packadd-cmd-restore')
+      local plug_dir = pack_root .. '/pack/core/opt/' .. plug_name
+      vim.fn.mkdir(plug_dir .. '/plugin', 'p')
+      vim.fn.writefile({ "error('boom on packadd')" }, plug_dir .. '/plugin/start.lua')
+      local saved_packpath = vim.o.packpath
+      vim.opt.packpath:prepend(pack_root)
+
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+      rawset(vim, 'pack', {
+        add = function() end,
+        get = function()
+          return { { path = plug_dir, spec = { name = plug_name } } }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local cmd_a = 'PackaddRestoreA' .. run_id:sub(-5)
+      local cmd_b = 'PackaddRestoreB' .. run_id:sub(-5)
+      pcall(api.nvim_del_user_command, cmd_a)
+      pcall(api.nvim_del_user_command, cmd_b)
+
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. plug_name,
+        cmd = { cmd_a, cmd_b },
+      })
+
+      capture_and_wait(function()
+        pcall(vim.cmd, cmd_a)
+      end, 50)
+
+      local exists_a = vim.fn.exists(':' .. cmd_a)
+      local exists_b = vim.fn.exists(':' .. cmd_b)
+
+      pcall(api.nvim_del_user_command, cmd_a)
+      pcall(api.nvim_del_user_command, cmd_b)
+      utils.restore_pack(orig_pack)
+      vim.o.packpath = saved_packpath
+
+      test.assert_eq(exists_a, 2, 'triggering cmd stub was not restored after packadd failure')
+      test.assert_eq(exists_b, 2, 'sibling cmd stub was lost after packadd failure')
+    end,
+  },
 })

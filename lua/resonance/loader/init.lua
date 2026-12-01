@@ -194,6 +194,47 @@ local plugin_state = {}
 -- Force-load functions keyed by plugin name
 local force_load_fns = {}
 
+-- Plugins whose setup() is currently deferred waiting on a build (or on a
+-- dependency's deferred setup). Keyed by plugin name -> true.
+local setup_pending = {}
+
+-- Callbacks waiting for a plugin's deferred setup() to finish, keyed by plugin name.
+local setup_waiters = {}
+
+---@param name string
+---@param fn function
+local function on_setup_complete(name, fn)
+  if not setup_pending[name] then
+    fn()
+    return
+  end
+  local list = setup_waiters[name]
+  if not list then
+    list = {}
+    setup_waiters[name] = list
+  end
+  list[#list + 1] = fn
+end
+
+---@param names string[]
+local function notify_setup_complete(names)
+  for i = 1, #names do
+    local name = names[i]
+    setup_pending[name] = nil
+    local list = setup_waiters[name]
+    setup_waiters[name] = nil
+    if list then
+      for j = 1, #list do
+        local ok, err = pcall(list[j])
+        if not ok then
+          utils.notify('Deferred setup waiter error for ' .. name .. ': ' .. tostring(err),
+            vim_log_levels.ERROR)
+        end
+      end
+    end
+  end
+end
+
 -- The shared, pure-data state lives in the registry, so the scanner can
 -- read it without requiring the loader -- which would close a cycle and
 -- drag the whole control plane into the read-only UI panel.
@@ -273,6 +314,8 @@ end
 function M._reset()
   for k in pairs(plugin_state) do plugin_state[k] = nil end
   for k in pairs(force_load_fns) do force_load_fns[k] = nil end
+  for k in pairs(setup_pending) do setup_pending[k] = nil end
+  for k in pairs(setup_waiters) do setup_waiters[k] = nil end
   for k in pairs(disabled_plugins) do disabled_plugins[k] = nil end
   for k in pairs(M.specs) do M.specs[k] = nil end
   for k in pairs(M.plugin_triggers) do M.plugin_triggers[k] = nil end
@@ -412,7 +455,9 @@ end
 -- Load a spec's dependencies: a dependency with a spec of its own through
 -- that spec's loader, any other one installed and added directly.
 ---@return string|nil err why a dependency failed; nil when all loaded
+---@return string[] pending_deps dependency names whose setup() is still deferred
 local function load_dependencies(parsed_deps, visiting_path)
+  local pending_deps = {}
   for i = 1, #parsed_deps do
     local dep = parsed_deps[i]
     local dep_url = type(dep.raw) == 'string' and dep.raw or
@@ -426,24 +471,27 @@ local function load_dependencies(parsed_deps, visiting_path)
       -- parent's setup() with a broken dependency is worse than not
       -- running it at all.
       if fn and fn(nil, visiting_path) == false then
-        return 'Dependency failed to load: ' .. dep.name
+        return 'Dependency failed to load: ' .. dep.name, pending_deps
+      end
+      if setup_pending[spec_name] then
+        pending_deps[#pending_deps + 1] = spec_name
       end
     else
       local dep_ok, dep_err = pack_install({ dep.raw })
       if not dep_ok then
-        return 'Dependency install failed for ' .. dep.name .. ': ' .. dep_err
+        return 'Dependency install failed for ' .. dep.name .. ': ' .. dep_err, pending_deps
       end
       if not is_installed(dep.name) then
         return 'Dependency install failed for ' .. dep.name ..
-          ': plugin directory not found'
+          ': plugin directory not found', pending_deps
       end
       local packadd_ok, packadd_err = packadd_plugin(dep.name)
       if not packadd_ok then
-        return 'Dependency packadd failed for ' .. dep.name .. ': ' .. packadd_err
+        return 'Dependency packadd failed for ' .. dep.name .. ': ' .. packadd_err, pending_deps
       end
     end
   end
-  return nil
+  return nil, pending_deps
 end
 
 -- Start the builds of the members that need one, and report which members
@@ -650,10 +698,15 @@ function M.load(config)
   ---@param deferred integer[] the indexes of the members whose build is running
   ---@param member_loaded boolean[] which members were already loaded
   ---@param from integer the first member still to set up
-  local function defer_setups_until_build(deferred, member_loaded, from)
+  ---@param pending_deps? string[] dependency names whose setup() is still deferred
+  local function defer_setups_until_build(deferred, member_loaded, from, pending_deps)
+    local deps = pending_deps or {}
     local token = {}
     deferred_setups = token
-    local remaining = #deferred
+    for pi = 1, #parsed_names do
+      setup_pending[parsed_names[pi]] = true
+    end
+    local remaining = #deferred + #deps
 
     local function settled()
       -- A failed build is set up anyway -- the setup may still work. The
@@ -670,11 +723,15 @@ function M.load(config)
         deferred_setups = nil
         run_setups(member_loaded, from, #parsed_names)
         release_setups()
+        notify_setup_complete(parsed_names)
       end)
     end
 
     for i = 1, #deferred do
       builds.on_complete(parsed_names[deferred[i]], settled)
+    end
+    for i = 1, #deps do
+      on_setup_complete(deps[i], settled)
     end
   end
 
@@ -704,7 +761,8 @@ function M.load(config)
   ---@param member_loaded boolean[] which members were already loaded
   ---@param building table<integer, true> the indexes of the building members
   ---@param user_initiated boolean whether a command or a keymap started the load
-  local function setup_members(member_loaded, building, user_initiated)
+  ---@param pending_deps? string[] dependency names whose setup() is still deferred
+  local function setup_members(member_loaded, building, user_initiated, pending_deps)
     -- The members waiting for a build, and the first of them.
     --
     -- The setups run in the order the plugins were listed, so a plugin
@@ -716,6 +774,15 @@ function M.load(config)
     for pi = 1, #parsed_names do
       if building[pi] then deferred[#deferred + 1] = pi end
     end
+
+    -- When any dependency still has a deferred setup(), no member of this
+    -- spec may run setup() yet: the parent expects its dependencies to be
+    -- configured first.
+    if pending_deps and #pending_deps > 0 then
+      defer_setups_until_build(deferred, member_loaded, 1, pending_deps)
+      return
+    end
+
     local first_deferred = deferred[1] or (#parsed_names + 1)
 
     run_setups(member_loaded, 1, first_deferred - 1)
@@ -864,7 +931,7 @@ function M.load(config)
       path_order[#path_order + 1] = current_name
     end
 
-    local dep_err = load_dependencies(parsed_deps, visiting_path)
+    local dep_err, pending_deps = load_dependencies(parsed_deps, visiting_path)
     if dep_err then return fail_install(dep_err) end
 
     local start_ms = hrtime()
@@ -903,7 +970,7 @@ function M.load(config)
       end
     end
 
-    setup_members(member_loaded, start_builds(parsed_names), user_initiated)
+    setup_members(member_loaded, start_builds(parsed_names), user_initiated, pending_deps)
 
     for i = 1, #parsed_names do
       local member_state = plugin_state[parsed_names[i]]

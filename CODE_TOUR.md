@@ -363,6 +363,8 @@ tree. In `setup_members` (`loader/init.lua:688`):
     for the build (the event loop keeps running). If the build is still
     going after that, the setup is postponed and the user is told.
   - Otherwise nothing waits; the setups run when every build has settled.
+    A parent spec whose dependency still has a deferred setup waits for
+    that dependency's setup to finish before running its own.
 - A failed build still gets its plugin set up.
 
 The trigger that fired decides. The `cmd` and `keys` stubs call

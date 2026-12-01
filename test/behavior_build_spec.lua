@@ -462,6 +462,48 @@ test.run_suite('resonance.behavior.build', {
     end,
   },
 
+  {
+    name = 'build: an event load runs dependency setup before parent setup',
+    fn = function()
+      local builds = reset_builds()
+      test.stub_pack()
+      local dep = fresh_name('event-dep-order-child')
+      local parent = fresh_name('event-dep-order-parent')
+      clear_marker(dep)
+      clear_marker(parent)
+
+      local order = {}
+      local ev_pattern = 'EventDepOrder' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
+
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. dep,
+        event = { 'User', pattern = ev_pattern .. 'Unused' },
+        build = 'sleep 0.15',
+        setup = function() order[#order + 1] = 'child' end,
+      })
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. parent,
+        dependencies = { 'https://github.com/test/' .. dep },
+        event = { 'User', pattern = ev_pattern },
+        setup = function() order[#order + 1] = 'parent' end,
+      })
+
+      local t0 = vim.uv.hrtime()
+      api.nvim_exec_autocmds('User', { pattern = ev_pattern, modeline = false })
+      local callback_ms = (vim.uv.hrtime() - t0) / 1e6
+
+      local done = vim.wait(2000, function() return #order >= 2 end, 20)
+      clear_marker(dep)
+      clear_marker(parent)
+
+      test.assert_true(callback_ms < 100,
+        'event callback blocked waiting for dependency build: ' .. callback_ms .. ' ms')
+      test.assert_true(done, 'both setups did not run after dependency build finished')
+      test.assert_eq(table.concat(order, ','), 'child,parent',
+        'parent setup ran before dependency setup')
+    end,
+  },
+
 })
 
 test.print_summary()

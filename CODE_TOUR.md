@@ -347,7 +347,9 @@ called:
   `stdpath('state')/resonance/locks/<name>` holds a PID. A second session
   waits; if the first one built the same commit, the second skips. A lock
   whose process is dead is taken over.
-- After 10 minutes a build is killed and marked failed.
+- After 10 minutes a build is marked failed: a running child is killed
+  (holding its lock until it exits), and a queued build is cancelled so it
+  never starts when a slot opens.
 - The marker is written only on success, so a failed build is tried again
   later.
 - Progress is reported as one Neovim progress message per batch

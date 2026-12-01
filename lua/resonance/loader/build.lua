@@ -176,15 +176,19 @@ end
 ---@param cmd string[]
 ---@param opts table
 ---@param on_start? fun(handle: table) Called once the child process exists.
+---@param on_exit? fun(out: vim.SystemCompleted) Called when the child process exits.
 ---@return vim.SystemCompleted result { code, stdout, stderr }
-local function run_command(cmd, opts, on_start)
+local function run_command(cmd, opts, on_start, on_exit)
   local async = get_async()
 
   -- The awaitable starts the process and returns its handle. The handle is
   -- a closable, so async closes it if the task is cancelled -- which is
   -- how a cancelled build kills its child.
   local ok, result = async.pawait(1, function(callback)
-    local handle = system(cmd, opts, callback --[[@as fun(out: vim.SystemCompleted)]])
+    local handle = system(cmd, opts, function(out)
+      if on_exit then on_exit(out) end
+      callback(out)
+    end)
     if on_start then on_start(handle) end
     return handle --[[@as vim.async.Closable]]
   end)
@@ -335,7 +339,8 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
   local started = false
 
   ---@param quiet? boolean settle without a notification
-  local function finish(ok, err, output_tail, quiet)
+  ---@param keep_lock? boolean keep the cross-session lock until the killed child exits
+  local function finish(ok, err, output_tail, quiet, keep_lock)
     if settled then return end
     settled = true
 
@@ -353,7 +358,10 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
     builds.disarm_hard_timeout(name)
     -- Only a lock this session holds is released. A build that gave up
     -- waiting on another session's lock must not delete that lock.
-    if builds.holds_lock(name) then builds.release_lock(name) end
+    -- When a running child was just signalled on timeout, the lock stays
+    -- held until the child actually exits so no other session writes into
+    -- the same directory meanwhile.
+    if not keep_lock and builds.holds_lock(name) then builds.release_lock(name) end
     running_objects[name] = nil
 
     -- `started` is false for a build that never got past builds.start():
@@ -394,7 +402,8 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
   end
 
   schedule(function()
-    local build_run = get_async().run('resonance_build:' .. name, function()
+    local build_run
+    build_run = get_async().run('resonance_build:' .. name, function()
       -- The build is marked as running before the command starts, so a
       -- second check_and_build() in the same tick sees it and does not
       -- start a second build.
@@ -443,9 +452,18 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         local handle = running_objects[timeout_name]
         if handle then
           pcall(function() handle:kill(15) end)
+          -- Keep the lock until the child process exits so another session
+          -- does not write into the directory while it is still terminating.
+          finish(false, 'the build timed out after ' ..
+            tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds', nil, nil, true)
+        else
+          -- No process has started yet (e.g. still queued on the semaphore):
+          -- settle and release the lock now, and cancel the queued task so it
+          -- cannot start later when a slot opens.
+          finish(false, 'the build timed out after ' ..
+            tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds')
+          if build_run then pcall(build_run.close, build_run) end
         end
-        finish(false, 'the build timed out after ' ..
-          tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds')
       end)
 
       if type(build_task) == 'function' then
@@ -481,6 +499,13 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         end
       else
         local obj = get_semaphore():with(function()
+          -- The build may have timed out while queued for a concurrency slot.
+          -- Do not spawn the command after it has already settled and released
+          -- its lock.
+          if settled then
+            ---@diagnostic disable-next-line: return-type-mismatch
+            return nil
+          end
           -- lua-language-server cannot resolve the variadic return of
           -- semaphore:with(), so the value is cast on the way out.
           ---@diagnostic disable-next-line: return-type-mismatch
@@ -491,8 +516,15 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             running_objects[name] = handle
             builds.set_pid(name, handle.pid)
             builds.update_lock_pid(name, handle.pid)
+          end, function()
+            -- If a hard timeout kept the lock while waiting for this child to
+            -- exit, release it now unless a newer build of the same plugin took over.
+            if settled and not builds.is_building(name) and builds.holds_lock(name) then
+              builds.release_lock(name)
+            end
           end)
-        end) --[[@as vim.SystemCompleted]]
+        end) --[[@as vim.SystemCompleted|nil]]
+        if settled or not obj then return end
         -- The output is captured before the exit code is checked, so a
         -- failure has the output that caused it.
         builds.append_output(name, obj.stdout)

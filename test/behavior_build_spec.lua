@@ -463,6 +463,54 @@ test.run_suite('resonance.behavior.build', {
   },
 
   {
+    name = 'build: a queued build that times out never starts when a slot opens',
+    fn = function()
+      local builds = reset_builds()
+      local build = require('resonance.loader.build')
+      local orig_timeout = builds.HARD_TIMEOUT_MS
+      local orig_conc = build.concurrency()
+
+      local dir1 = vim.fn.tempname()
+      local dir2 = vim.fn.tempname()
+      vim.fn.mkdir(dir1, 'p')
+      vim.fn.mkdir(dir2, 'p')
+      local artifact = dir2 .. '/should-not-exist'
+      local p1 = fresh_name('queue-timeout-1')
+      local p2 = fresh_name('queue-timeout-2')
+      clear_marker(p1)
+      clear_marker(p2)
+
+      build.configure({ concurrency = 1, progress = false })
+      build.run_build(p1, dir1, 'sleep 0.35', 'hash1')
+      vim.wait(50, function() return builds.is_running(p1) end, 5)
+
+      builds.HARD_TIMEOUT_MS = 60
+      build.run_build(p2, dir2, 'touch ' .. artifact, 'hash2')
+
+      local timed_out = vim.wait(500, function()
+        local st = builds.status(p2)
+        return st and st.state == 'failed'
+      end, 10)
+      builds.HARD_TIMEOUT_MS = orig_timeout
+
+      vim.wait(1000, function()
+        local st1 = builds.status(p1)
+        return st1 and st1.state == 'ok'
+      end, 20)
+      vim.wait(100, function() return false end, 20)
+
+      build.configure({ concurrency = orig_conc, progress = true })
+      clear_marker(p1)
+      clear_marker(p2)
+
+      test.assert_true(timed_out, 'the queued build did not time out')
+      test.assert_nil(vim.uv.fs_stat(artifact),
+        'the timed-out queued build still executed after the slot opened')
+      test.assert_eq(builds.status(p2).state, 'failed')
+    end,
+  },
+
+  {
     name = 'build: an event load runs dependency setup before parent setup',
     fn = function()
       local builds = reset_builds()

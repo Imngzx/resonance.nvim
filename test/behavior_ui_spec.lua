@@ -1216,6 +1216,86 @@ test.run_suite('resonance.behavior.ui', {
       api.nvim_win_close(win, true)
     end,
   },
+
+  {
+    name = 'actions: check_updates_network reports failed fetches separately from Up To Date and allows retry',
+    fn = function()
+      local l = live()
+      local buf = api.nvim_create_buf(false, true)
+      local win = api.nvim_open_win(buf, false, {
+        relative = 'editor',
+        row = 1,
+        col = 1,
+        width = 80,
+        height = 20,
+      })
+
+      l.state.state.buf = buf
+      l.state.state.win = win
+      l.state.state.info = {
+        total = 2,
+        loaded = 0,
+        plugins = {
+          name = { 'good-plug', 'bad-plug' },
+          type = { 'opt', 'opt' },
+          path = { '/tmp/good', '/tmp/bad' },
+          loaded = { false, false },
+          disabled = { false, false },
+          trigger = { 'opt', 'opt' },
+        },
+      }
+
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            { path = '/tmp/good', rev = '1111111', rev_to = '1111111', spec = { name = 'good-plug' } },
+            { path = '/tmp/bad', rev = '2222222', rev_to = '2222222', spec = { name = 'bad-plug' } },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local bad_should_fail = true
+      h.with_system(function(_, opts, cb)
+        if opts and opts.cwd == '/tmp/bad' and bad_should_fail then
+          cb(h.completed(128, '', 'fatal: could not read from remote'))
+          return
+        end
+        cb(h.completed(0))
+      end, function(live_mods)
+        local render = require('resonance.ui.render')
+
+        live_mods.actions.check_updates_network()
+        vim.wait(2000, function() return not l.state.state.checking end, 20)
+        render.render()
+
+        test.assert_nil(l.state.state.fetch_errors['good-plug'])
+        test.assert_not_nil(l.state.state.fetch_errors['bad-plug'])
+
+        local lines = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+        test.assert_true(lines:find('Fetch Failed (1)', 1, true) ~= nil,
+          'Fetch Failed section missing:\n' .. lines)
+        test.assert_true(lines:find('Up To Date (1)', 1, true) ~= nil,
+          'Up To Date count should exclude failed plugin:\n' .. lines)
+
+        -- Retry only the failed plugin once the remote recovers.
+        bad_should_fail = false
+        live_mods.actions.check_updates_network({ 'bad-plug' })
+        vim.wait(2000, function() return not l.state.state.checking end, 20)
+        render.render()
+
+        test.assert_nil(l.state.state.fetch_errors['bad-plug'])
+        local lines_after = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+        test.assert_true(lines_after:find('Up To Date (2)', 1, true) ~= nil,
+          'Retried plugin did not move to Up To Date:\n' .. lines_after)
+      end)
+
+      utils.restore_pack(orig_pack)
+      api.nvim_win_close(win, true)
+    end,
+  },
 })
 
 test.print_summary()

@@ -112,6 +112,7 @@ end
 ---@field info? ResonanceScannerInfo
 ---@field commits table<string, string>
 ---@field updates table<string, string[]>
+---@field fetch_errors table<string, string>
 ---@field urls table<string, string>
 ---@field expanded table<string, boolean>
 ---@field checking boolean
@@ -139,6 +140,7 @@ M.state = {
   info = nil,
   commits = {},
   updates = {},
+  fetch_errors = {},
   urls = {},
   expanded = {},
   pack_details = {},
@@ -167,6 +169,7 @@ function M._reset()
   M.state.info = nil
   for k in pairs(M.state.commits) do M.state.commits[k] = nil end
   for k in pairs(M.state.updates) do M.state.updates[k] = nil end
+  for k in pairs(M.state.fetch_errors) do M.state.fetch_errors[k] = nil end
   for k in pairs(M.state.urls) do M.state.urls[k] = nil end
   for k in pairs(M.state.expanded) do M.state.expanded[k] = nil end
   for k in pairs(M.state.pack_details) do M.state.pack_details[k] = nil end

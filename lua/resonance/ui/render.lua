@@ -283,9 +283,11 @@ local function build_content()
   end
 
   local pending_idx = {}
+  local failed_idx = {}
   local clean_idx = {}
   local disabled_idx = {}
   local p_idx = 0
+  local f_idx = 0
   local c_idx = 0
   local d_idx = 0
   local max_name_len = 0
@@ -301,6 +303,7 @@ local function build_content()
   local disableds = info.plugins.disabled or {}
   local triggers = info.plugins.trigger
   local updates = st.state.updates
+  local fetch_errors = st.state.fetch_errors or {}
   if not info.total then return {}, {} end
 
   for i = 1, info.total do
@@ -313,13 +316,16 @@ local function build_content()
     elseif updates[n] then
       p_idx = p_idx + 1
       pending_idx[p_idx] = i
+    elseif fetch_errors[n] then
+      f_idx = f_idx + 1
+      failed_idx[f_idx] = i
     else
       c_idx = c_idx + 1
       clean_idx[c_idx] = i
     end
   end
 
-  local function draw_plugin(idx, is_pending, is_disabled)
+  local function draw_plugin(idx, is_pending, is_disabled, fetch_err)
     local p_name = names[idx]
     local p_type = types[idx]
     local p_path = paths[idx]
@@ -338,7 +344,8 @@ local function build_content()
 
     add(p_name,
       is_disabled and 'Comment' or
-      (is_pending and 'DiagnosticWarn' or (is_loaded and 'Normal' or 'Comment')))
+      (fetch_err and 'DiagnosticError' or
+        (is_pending and 'DiagnosticWarn' or (is_loaded and 'Normal' or 'Comment'))))
 
     add(_spaces_cache[math_max(0, max_name_len - #p_name + 2)])
     local type_label = TYPE_LABELS[p_type]
@@ -361,11 +368,18 @@ local function build_content()
 
     if is_pending then
       add('󰚰 pending', 'DiagnosticWarn')
+    elseif fetch_err then
+      add('󰅚 fetch failed', 'DiagnosticError')
     else
       add(p_trigger, 'Special')
     end
 
     nl()
+
+    if fetch_err then
+      add('      ' .. fetch_err, 'DiagnosticError')
+      nl()
+    end
 
     if is_pending then
       local commits = updates[p_name]
@@ -463,6 +477,16 @@ local function build_content()
     end
     nl()
     for i = 1, p_idx do draw_plugin(pending_idx[i], true) end
+  end
+
+  if f_idx > 0 then
+    nl()
+    add(string_format('  Fetch Failed (%d)', f_idx), 'DiagnosticError')
+    nl()
+    for i = 1, f_idx do
+      local idx = failed_idx[i]
+      draw_plugin(idx, false, false, fetch_errors[names[idx]])
+    end
   end
 
   nl()

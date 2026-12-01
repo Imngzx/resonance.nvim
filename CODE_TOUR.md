@@ -409,9 +409,11 @@ Keys (`bind_keys`, `ui/init.lua`, customizable via `ui.keys`):
 **Resonate (`r`)** in three steps:
 
 1. `git fetch --tags --force` in every plugin directory, at most
-   `resonate.concurrency` at once (default: 2 × CPU threads).
+   `resonate.concurrency` at once (default: 2 × CPU threads). Any plugin
+   whose fetch fails or times out is recorded in `fetch_errors`, reported,
+   and shown under `Fetch Failed` rather than `Up To Date`.
 2. One blocking `pack.get(nil, { info = true, offline = true })` to learn
-   each plugin's target revision (`rev_to`).
+   each successfully fetched plugin's target revision (`rev_to`).
 3. For every plugin where `rev ≠ rev_to`: `git log --oneline rev..rev_to`,
    shown under the plugin.
 

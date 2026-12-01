@@ -14,6 +14,7 @@ local function system_async(cmd, opts)
   return _system_async(cmd, opts) --[[@as vim.SystemCompleted]]
 end
 local pcall = pcall
+local pairs = pairs
 local type = type
 local tostring = tostring
 local math_floor = math.floor
@@ -92,17 +93,39 @@ end
 
 -- Check for updates over the network.
 --
+-- When `only_names` is provided, only those plugins are fetched and
+-- re-evaluated (used to retry failed fetches without wiping other results).
+--
 -- Returns true when this call initiated a check, false when a check was
 -- already running or there was nothing to check at all. The caller uses the
 -- return value to decide whether to notify: the `r` key must stay quiet
 -- while a check is in flight, otherwise holding the key stacks one
 -- notification per press.
+---@param only_names? string[]
 ---@return boolean started
-function M.check_updates_network()
+function M.check_updates_network(only_names)
   if st.state.checking then return false end
   st.state.checking = true
-  st.state.updates = {} -- Clear stale state
-  st.state.pending_count = 0 -- Clear the count left over from a previous check
+
+  local target_set = nil
+  if only_names and #only_names > 0 then
+    target_set = {}
+    for i = 1, #only_names do
+      local n = only_names[i]
+      target_set[n] = true
+      st.state.updates[n] = nil
+      st.state.fetch_errors[n] = nil
+    end
+    local remaining_pending = 0
+    for _ in pairs(st.state.updates) do
+      remaining_pending = remaining_pending + 1
+    end
+    st.state.pending_count = remaining_pending
+  else
+    st.state.updates = {} -- Clear stale state
+    st.state.fetch_errors = {}
+    st.state.pending_count = 0 -- Clear the count left over from a previous check
+  end
   st.state.fetch_done = 0
   st.state.fetch_total = 0
 
@@ -117,11 +140,13 @@ function M.check_updates_network()
 
   -- A plugin disabled via `cond = false` has no directory on disk. Fetching
   -- it would spawn `git fetch` with an empty cwd, so only count the plugins
-  -- that actually have a path.
+  -- that actually have a path (and match target_set when retrying a subset).
   local valid_total = 0
   for i = 1, info.total do
     local path = paths[i]
-    if path and path ~= '' then valid_total = valid_total + 1 end
+    if path and path ~= '' and (not target_set or target_set[names[i]]) then
+      valid_total = valid_total + 1
+    end
   end
   st.state.fetch_total = valid_total
 
@@ -141,21 +166,32 @@ function M.check_updates_network()
 
   local completed_fetches = 0
   local check_semaphore = async.semaphore(fetch_concurrency)
-  -- The plugins whose fetch was stopped by the timeout. Their update state
-  -- is unknown, so the user is told instead of shown "no update".
+  -- The plugins whose fetch failed or timed out. Their update state is
+  -- unknown, so they are reported and kept out of "Up To Date".
   local timed_out = {}
+  local failed = {}
 
   for i = 1, info.total do
     local path = paths[i]
-    if path and path ~= '' then
-      local run = async.run('resonance_fetch:' .. names[i], function()
+    local plugin_name = names[i]
+    if path and path ~= '' and (not target_set or target_set[plugin_name]) then
+      local run = async.run('resonance_fetch:' .. plugin_name, function()
         check_semaphore:with(function()
           -- Fetch all branches and tags silently in the background
           local out = system_async({ 'git', 'fetch', '--tags', '--force' },
             { cwd = path, text = true, timeout = M.FETCH_TIMEOUT_MS, env = git_env, clear_env = true })
           -- vim.system reports a process it stopped on timeout as 124.
-          if out and out.code == 124 then
-            timed_out[#timed_out + 1] = names[i]
+          if not out or out.code ~= 0 then
+            if out and out.code == 124 then
+              timed_out[#timed_out + 1] = plugin_name
+              st.state.fetch_errors[plugin_name] = 'timed out'
+            else
+              failed[#failed + 1] = plugin_name
+              local raw = out and ((out.stderr and out.stderr ~= '' and out.stderr) or out.stdout) or nil
+              local first_line = raw and raw:match('[^\r\n]+')
+              st.state.fetch_errors[plugin_name] = first_line or
+                ('git fetch exited with code ' .. tostring(out and out.code or -1))
+            end
           end
           -- lua-language-server cannot resolve the variadic return of
           -- semaphore:with() and flags any value returned from it.
@@ -164,7 +200,11 @@ function M.check_updates_network()
         end)
       end)
 
-      run:on_complete(function(_)
+      run:on_complete(function(err)
+        if err and not st.state.fetch_errors[plugin_name] then
+          failed[#failed + 1] = plugin_name
+          st.state.fetch_errors[plugin_name] = tostring(err)
+        end
         completed_fetches = completed_fetches + 1
         st.state.fetch_done = completed_fetches
         -- on_complete runs in a fast-event context (vim.system's on_exit), so
@@ -175,6 +215,10 @@ function M.check_updates_network()
           schedule(function()
             if #timed_out > 0 then
               utils.notify('Fetch timed out for ' .. table_concat(timed_out, ', ') ..
+                ' -- not checked for updates', vim_log_levels.WARN)
+            end
+            if #failed > 0 then
+              utils.notify('Fetch failed for ' .. table_concat(failed, ', ') ..
                 ' -- not checked for updates', vim_log_levels.WARN)
             end
 
@@ -196,35 +240,37 @@ function M.check_updates_network()
 
             for p = 1, #packs do
               local pk = packs[p]
-              if pk.rev and pk.rev_to and pk.rev ~= pk.rev_to then
-                pending_logs = pending_logs + 1
-                local p_name = pk.spec.name
-                -- The spinner shows how many updates are waiting.
-                st.state.pending_count = st.state.pending_count + 1
+              local p_name = pk.spec and pk.spec.name
+              if p_name and (not target_set or target_set[p_name]) and not st.state.fetch_errors[p_name] then
+                if pk.rev and pk.rev_to and pk.rev ~= pk.rev_to then
+                  pending_logs = pending_logs + 1
+                  -- The spinner shows how many updates are waiting.
+                  st.state.pending_count = st.state.pending_count + 1
 
-                -- Local git log is fast enough for standard callbacks
-                system({ 'git', 'log', '--oneline', pk.rev .. '..' .. pk.rev_to },
-                  { cwd = pk.path, text = true, env = git_env, clear_env = true }, function(out)
-                    local lines = {}
-                    if out.code == 0 and out.stdout then
-                      for line in out.stdout:gmatch('[^\r\n]+') do lines[#lines + 1] = line end
-                    end
-                    -- The revisions differ, so this is an update even when
-                    -- `rev..rev_to` lists no commit -- a downgrade, a pin, a
-                    -- force-pushed branch -- or the log failed. It used to be
-                    -- left out: counted in the spinner, missing from the list,
-                    -- and skipped by U.
-                    if #lines == 0 then
-                      lines[1] = string_format('%s -> %s', pk.rev:sub(1, 7), pk.rev_to:sub(1, 7))
-                    end
-                    st.state.updates[p_name] = lines
-                    schedule(function() render_mod.schedule_render() end)
+                  -- Local git log is fast enough for standard callbacks
+                  system({ 'git', 'log', '--oneline', pk.rev .. '..' .. pk.rev_to },
+                    { cwd = pk.path, text = true, env = git_env, clear_env = true }, function(out)
+                      local lines = {}
+                      if out.code == 0 and out.stdout then
+                        for line in out.stdout:gmatch('[^\r\n]+') do lines[#lines + 1] = line end
+                      end
+                      -- The revisions differ, so this is an update even when
+                      -- `rev..rev_to` lists no commit -- a downgrade, a pin, a
+                      -- force-pushed branch -- or the log failed. It used to be
+                      -- left out: counted in the spinner, missing from the list,
+                      -- and skipped by U.
+                      if #lines == 0 then
+                        lines[1] = string_format('%s -> %s', pk.rev:sub(1, 7), pk.rev_to:sub(1, 7))
+                      end
+                      st.state.updates[p_name] = lines
+                      schedule(function() render_mod.schedule_render() end)
 
-                    logs_completed = logs_completed + 1
-                    if logs_completed >= pending_logs then
-                      schedule(finish_check)
-                    end
-                  end)
+                      logs_completed = logs_completed + 1
+                      if logs_completed >= pending_logs then
+                        schedule(finish_check)
+                      end
+                    end)
+                end
               end
             end
 
@@ -328,6 +374,7 @@ function M.update_plugins(names)
         for i = 1, #names do
           local n = names[i]
           st.state.updates[n] = nil
+          st.state.fetch_errors[n] = nil
           for j = 1, st.state.info.total do
             if st.state.info.plugins.name[j] == n then
               st.state.commits[n] = st.get_local_hash(st.state.info.plugins.path[j])
@@ -375,6 +422,7 @@ function M.uninstall_plugin(name)
     st.state.urls[name] = nil
     st.state.commits[name] = nil
     st.state.updates[name] = nil
+    st.state.fetch_errors[name] = nil
     st.state.expanded[name] = nil
     local scanner = require('resonance.scanner')
     scanner.load_times[name] = nil
@@ -427,6 +475,7 @@ function M.checkout_plugin(name)
         if out.code == 0 then
           state.commits[name] = st.get_local_hash(path)
           state.updates[name] = nil
+          state.fetch_errors[name] = nil
           render_mod.schedule_render()
           utils.notify(
             string_format("Checked out '%s' to '%s'.\nUpdate 'version' in config to persist.", name,

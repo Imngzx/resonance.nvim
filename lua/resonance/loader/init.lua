@@ -454,10 +454,6 @@ function M.load(config)
     clear_list(trigger_teardown_before_setup)
     clear_list(trigger_restore_before_setup)
 
-    local setup_mod = get_setup()
-    setup_mod.setup_members(setup_ctx, member_loaded, setup_mod.start_builds(parsed_names),
-      user_initiated, pending_deps)
-
     for i = 1, #parsed_names do
       local member_state = plugin_state[parsed_names[i]]
       if not member_state then
@@ -471,16 +467,29 @@ function M.load(config)
     run_teardown(trigger_teardown)
     leave_path(visiting_path, path_order, current_name)
 
+    local on_setup_done
+    if snap then
+      -- Run replay after setup() completes (synchronously or once deferred builds/deps
+      -- settle) so autocmds registered inside setup() see the triggering buffer.
+      local replay_ev, replay_snap = ev, snap
+      on_setup_done = function()
+        local r_ev, r_snap = replay_ev, replay_snap
+        replay_ev, replay_snap = nil, nil
+        if not r_snap or state.replay_done then return end
+        state.replay_done = true
+        local retained = specs[current_name]
+        if retained then retained._replay_done = true end
+        replay.after_load(r_ev, r_snap)
+      end
+    end
+
+    local setup_mod = get_setup()
+    setup_mod.setup_members(setup_ctx, member_loaded, setup_mod.start_builds(parsed_names),
+      user_initiated, pending_deps, on_setup_done)
+
     local duration = (hrtime() - start_ms) / 1e6
     for i = 1, #parsed_names do
       registry.load_times[parsed_names[i]] = duration
-    end
-
-    if snap then
-      state.replay_done = true
-      local retained = specs[current_name]
-      if retained then retained._replay_done = true end
-      replay.after_load(ev, snap)
     end
 
     return true

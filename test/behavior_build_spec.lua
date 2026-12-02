@@ -720,6 +720,174 @@ test.run_suite('resonance.behavior.build', {
     end,
   },
 
+  {
+    name = 'build: deferred setup replays triggering read events after build completes',
+    fn = function()
+      reset_builds()
+      test.stub_pack()
+      local loader = live().loader
+
+      local plugin = fresh_name('deferred-replay-own')
+      clear_marker(plugin)
+
+      local file = vim.fn.tempname() .. '.lua'
+      vim.fn.writefile({ 'x = 1' }, file)
+      local setup_ran = false
+      local hits = {}
+
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. plugin,
+        event = { 'FileType', pattern = 'lua' },
+        build = 'sleep 0.2',
+        setup = function()
+          setup_ran = true
+          local group = h.scratch_group('ResonanceDeferredReplayOwn')
+          api.nvim_create_autocmd('FileType', {
+            group = group,
+            pattern = 'lua',
+            callback = function(a) hits[#hits + 1] = 'FileType ' .. a.buf end,
+          })
+          api.nvim_create_autocmd('BufReadPost', {
+            group = group,
+            callback = function(a) hits[#hits + 1] = 'BufReadPost ' .. a.buf end,
+          })
+        end,
+      })
+
+      vim.cmd.edit(file)
+      local buf = api.nvim_get_current_buf()
+
+      -- While the build is still running, neither setup() nor replay should have run.
+      test.assert_false(setup_ran, 'setup ran before background build completed')
+      test.assert_eq(#hits, 0, 'autocmds fired before deferred setup ran')
+      local state = loader._internal.plugin_state[plugin]
+      test.assert_false(state and state.replay_done,
+        'plugin was marked replay_done before deferred setup ran')
+      test.assert_false(loader.specs[plugin] and loader.specs[plugin]._replay_done,
+        'retained spec was marked _replay_done before deferred setup ran')
+
+      local done = vim.wait(3000, function() return #hits >= 2 end, 20)
+      vim.cmd('bwipeout!')
+      clear_marker(plugin)
+
+      test.assert_true(done, 'deferred setup autocmds never fired: ' .. vim.inspect(hits))
+      test.assert_true(setup_ran, 'deferred setup never ran')
+      test.assert_true(vim.deep_equal(hits, { 'BufReadPost ' .. buf, 'FileType ' .. buf }),
+        'deferred setup handlers saw ' .. vim.inspect(hits))
+      test.assert_true(state and state.replay_done,
+        'plugin was not marked replay_done after deferred replay')
+      test.assert_true(loader.specs[plugin] and loader.specs[plugin]._replay_done,
+        'retained spec was not marked _replay_done after deferred replay')
+    end,
+  },
+
+  {
+    name = 'build: parent deferred on pending dependency replays triggering event after setup',
+    fn = function()
+      reset_builds()
+      test.stub_pack()
+      local loader = live().loader
+
+      local dep = fresh_name('deferred-replay-dep')
+      local parent = fresh_name('deferred-replay-parent')
+      clear_marker(dep)
+      clear_marker(parent)
+
+      local file = vim.fn.tempname() .. '.txt'
+      vim.fn.writefile({ 'hello' }, file)
+      local hits = {}
+      local order = {}
+
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. dep,
+          build = 'sleep 0.2',
+          setup = function() order[#order + 1] = 'dep' end,
+        },
+        {
+          src = 'https://github.com/test/' .. parent,
+          event = 'BufReadPost',
+          dependencies = { 'https://github.com/test/' .. dep },
+          setup = function()
+            order[#order + 1] = 'parent'
+            local group = h.scratch_group('ResonanceDeferredReplayParent')
+            api.nvim_create_autocmd('BufReadPost', {
+              group = group,
+              callback = function(a) hits[#hits + 1] = a.buf end,
+            })
+          end,
+        },
+      })
+
+      vim.cmd.edit(file)
+      local buf = api.nvim_get_current_buf()
+
+      local state = loader._internal.plugin_state[parent]
+      test.assert_false(state and state.replay_done,
+        'parent was marked replay_done before pending dep settled')
+      test.assert_eq(#hits, 0, 'parent autocmd fired before deferred setup')
+
+      local done = vim.wait(3000, function() return #hits >= 1 end, 20)
+      vim.cmd('bwipeout!')
+      clear_marker(dep)
+      clear_marker(parent)
+
+      test.assert_true(done, 'parent autocmd never fired after deferred dep setup')
+      test.assert_eq(table.concat(order, ','), 'dep,parent',
+        'dependency did not set up before parent')
+      test.assert_true(vim.deep_equal(hits, { buf }),
+        'parent BufReadPost handler saw ' .. vim.inspect(hits))
+      test.assert_true(state and state.replay_done,
+        'parent was not marked replay_done after deferred replay')
+    end,
+  },
+
+  {
+    name = 'build: deferred replay skips cleanly when triggering buffer is wiped before build finishes',
+    fn = function()
+      reset_builds()
+      test.stub_pack()
+      local loader = live().loader
+
+      local plugin = fresh_name('deferred-replay-wiped')
+      clear_marker(plugin)
+
+      local buf = api.nvim_create_buf(false, true)
+      local setup_ran = false
+      local hits = 0
+
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. plugin,
+        event = 'BufReadPost',
+        build = 'sleep 0.2',
+        setup = function()
+          setup_ran = true
+          local group = h.scratch_group('ResonanceDeferredReplayWiped')
+          api.nvim_create_autocmd('BufReadPost', {
+            group = group,
+            callback = function() hits = hits + 1 end,
+          })
+        end,
+      })
+
+      local notices = h.with_capture(function()
+        api.nvim_exec_autocmds('BufReadPost', { buf = buf, modeline = false })
+        api.nvim_buf_delete(buf, { force = true })
+        vim.wait(3000, function() return setup_ran end, 20)
+        vim.wait(100)
+      end)
+      clear_marker(plugin)
+
+      test.assert_true(setup_ran, 'deferred setup never ran after buffer wipe')
+      test.assert_eq(hits, 0, 'autocmd fired for a wiped buffer')
+      test.assert_false(h.noticed(notices, 'error'),
+        'deferred replay notified an error on wiped buffer: ' .. vim.inspect(notices))
+      local state = loader._internal.plugin_state[plugin]
+      test.assert_true(state and state.replay_done,
+        'plugin was not marked replay_done after deferred completion')
+    end,
+  },
+
 })
 
 test.print_summary()

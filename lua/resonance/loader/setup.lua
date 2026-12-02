@@ -119,7 +119,8 @@ end
 ---@param member_loaded boolean[]
 ---@param from integer
 ---@param pending_deps? string[]
-local function defer_setups_until_build(ctx, deferred, member_loaded, from, pending_deps)
+---@param on_complete? function
+local function defer_setups_until_build(ctx, deferred, member_loaded, from, pending_deps, on_complete)
   local deps = pending_deps or {}
   local parsed_names = ctx.parsed_names
   local token = {}
@@ -132,15 +133,31 @@ local function defer_setups_until_build(ctx, deferred, member_loaded, from, pend
 
   local function settled()
     remaining = remaining - 1
-    if remaining > 0 or gen ~= reset_gen or ctx.deferred ~= token then return end
+    if gen ~= reset_gen or ctx.deferred ~= token then
+      on_complete = nil
+      return
+    end
+    if remaining > 0 then return end
     -- Run on main loop (build callbacks fire in fast context); keep ctx.deferred set
     -- until after run_setups so synchronous settle cannot release closures early.
     schedule(function()
-      if gen ~= reset_gen or ctx.deferred ~= token then return end
+      if gen ~= reset_gen or ctx.deferred ~= token then
+        on_complete = nil
+        return
+      end
       ctx.deferred = nil
       run_setups(ctx, member_loaded, from, #parsed_names)
       release_setups(ctx)
       notify_setup_complete(parsed_names)
+      local cb = on_complete
+      on_complete = nil
+      if cb then
+        local ok, err = pcall(cb)
+        if not ok then
+          utils.notify('Deferred post-setup error for ' .. (parsed_names[1] or 'unknown') ..
+            ': ' .. tostring(err), vim_log_levels.ERROR)
+        end
+      end
     end)
   end
 
@@ -218,7 +235,8 @@ end
 ---@param building table<integer, true>
 ---@param user_initiated boolean
 ---@param pending_deps? string[]
-function M.setup_members(ctx, member_loaded, building, user_initiated, pending_deps)
+---@param on_complete? function
+function M.setup_members(ctx, member_loaded, building, user_initiated, pending_deps, on_complete)
   local parsed_names = ctx.parsed_names
   local deferred = {}
   for pi = 1, #parsed_names do
@@ -232,14 +250,14 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
     if deadline then
       local still_pending = wait_pending_deps(pending_deps, deadline)
       if still_pending then
-        defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps)
+        defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps, on_complete)
         utils.notify('Still waiting for dependency ' .. still_pending ..
           ' -- the plugin will be set up when it finishes',
           vim_log_levels.WARN)
         return
       end
     else
-      defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps)
+      defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps, on_complete)
       return
     end
   end
@@ -267,18 +285,21 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
       if not still_building then
         run_setups(ctx, member_loaded, first_deferred, #parsed_names)
       else
-        defer_setups_until_build(ctx, deferred, member_loaded, first_deferred)
+        defer_setups_until_build(ctx, deferred, member_loaded, first_deferred, nil, on_complete)
         utils.notify('Still building ' .. still_building ..
           ' -- the plugin will be set up when the build finishes',
           vim_log_levels.WARN)
       end
     else
-      defer_setups_until_build(ctx, deferred, member_loaded, first_deferred)
+      defer_setups_until_build(ctx, deferred, member_loaded, first_deferred, nil, on_complete)
     end
   end
 
   if not ctx.deferred then
     release_setups(ctx)
+    if on_complete then
+      on_complete()
+    end
   end
 end
 

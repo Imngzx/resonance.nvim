@@ -343,6 +343,7 @@ test.run_suite('resonance.behavior.arch', {
       loader.load({
         src = 'https://github.com/test/arch-lazy-pack',
         event = { 'User', pattern = 'ResonanceArchLazyPack' },
+        build = 'true',
         setup = function() end,
       })
 

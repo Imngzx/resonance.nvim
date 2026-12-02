@@ -181,7 +181,17 @@ local function register_builds(config, plugins, parsed_names)
 
     if name and build_cmd then
       M.build_hooks[name] = build_cmd
-      build.check_and_build(name, get_pack().get_plugin_dir(name), build_cmd)
+      -- Defer the startup build check off the synchronous load() path so
+      -- loader/pack.lua (and vim.pack.get) stay out of cold startup; eager
+      -- loads also trigger check_and_build via setup.start_builds() before setup().
+      schedule(function()
+        utils.after_pack_ops(function()
+          if M.build_hooks[name] ~= build_cmd then return end
+          local status = require('resonance.builds').status(name)
+          if status and status.state == 'failed' then return end
+          build.check_and_build(name, get_pack().get_plugin_dir(name), build_cmd)
+        end)
+      end)
     end
   end
 end

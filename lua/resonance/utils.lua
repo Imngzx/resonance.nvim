@@ -554,4 +554,57 @@ function M.apply_sort(plugins, indices, total, fields)
   return sorted
 end
 
+-- Track active vim.pack calls (pack.add and pack.get): the first vim.pack call
+-- runs lock_sync() which clones missing lockfile plugins and pumps the event
+-- loop. Holding VeryLazy and re-entrant loads until the call returns prevents
+-- loading or building a plugin while git clone --no-checkout is still in flight.
+local pack_ops_running = 0
+local after_pack_ops = {}
+
+local function drain_after_pack_ops()
+  if pack_ops_running > 0 or #after_pack_ops == 0 then return end
+  local list = {}
+  for i = 1, #after_pack_ops do
+    list[i] = after_pack_ops[i]
+    after_pack_ops[i] = nil
+  end
+  for i = 1, #list do
+    local ok, err = pcall(list[i])
+    if not ok then
+      M.notify('Callback after pack operation failed: ' .. tostring(err), vim.log.levels.ERROR)
+    end
+  end
+end
+
+---@return boolean
+function M.is_pack_busy()
+  return pack_ops_running > 0
+end
+
+---@param fn function
+function M.after_pack_ops(fn)
+  if pack_ops_running == 0 then
+    fn()
+    return
+  end
+  after_pack_ops[#after_pack_ops + 1] = fn
+end
+
+---@param fn function
+---@return boolean ok, any result
+function M.with_pack_op(fn, ...)
+  pack_ops_running = pack_ops_running + 1
+  local ok, res = pcall(fn, ...)
+  pack_ops_running = pack_ops_running - 1
+  if pack_ops_running == 0 and #after_pack_ops > 0 then
+    vim.schedule(drain_after_pack_ops)
+  end
+  return ok, res
+end
+
+function M._reset_pack_ops()
+  pack_ops_running = 0
+  for i = #after_pack_ops, 1, -1 do after_pack_ops[i] = nil end
+end
+
 return M

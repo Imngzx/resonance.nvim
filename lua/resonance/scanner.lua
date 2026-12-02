@@ -144,7 +144,7 @@ function M.get_info(opts)
 
   local pack = utils.get_pack()
   if pack then
-    local ok, packs = pcall(pack.get, nil, { info = info_mode, offline = offline })
+    local ok, packs = utils.with_pack_op(pack.get, nil, { info = info_mode, offline = offline })
     if ok and type(packs) == 'table' then
       local plugins = { name = {}, type = {}, path = {}, loaded = {}, disabled = {}, trigger = {}, rev = {}, rev_to = {} }
       local loaded_count, total_count = 0, 0

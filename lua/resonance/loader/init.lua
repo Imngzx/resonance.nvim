@@ -65,22 +65,16 @@ M.spec_urls = spec_urls
 M.disabled_plugins = disabled_plugins
 M.force_load_fns = force_load_fns
 
---- Whether a vim.pack install is running.
+--- Whether a vim.pack install or lockfile sync is running.
 ---@return boolean
 function M.installing()
-  local pack = package.loaded['resonance.loader.pack']
-  return pack ~= nil and pack.installing()
+  return utils.is_pack_busy()
 end
 
---- Run fn once no vim.pack install is running (now if none, else scheduled after).
+--- Run fn once no vim.pack operation is running (now if none, else scheduled after).
 ---@param fn function
 function M.after_installs(fn)
-  local pack = package.loaded['resonance.loader.pack']
-  if not pack then
-    fn()
-    return
-  end
-  pack.after_installs(fn)
+  utils.after_pack_ops(fn)
 end
 
 --- Public API: resolve a plugin's directory on disk.
@@ -118,6 +112,7 @@ function M._reset()
   for k in pairs(M.spec_urls) do M.spec_urls[k] = nil end
   for k in pairs(registry.load_times) do registry.load_times[k] = nil end
   replay._reset()
+  utils._reset_pack_ops()
   local pack = package.loaded['resonance.loader.pack']
   if pack then pack._reset() end
   local setup_mod = package.loaded['resonance.loader.setup']
@@ -338,6 +333,14 @@ function M.load(config)
   --- Load this spec's plugins now; returns false on install error or dependency cycle.
   ---@return boolean ok
   local function load_now(ev, visiting_path)
+    -- If vim.pack (e.g. lock_sync inside pack.get or another pack.add) is
+    -- pumping the event loop mid-clone, defer automatic loads until it
+    -- finishes so we never :packadd or setup() a half-cloned directory.
+    if utils.is_pack_busy() and ev ~= triggers.USER_ACTION and not visiting_path then
+      utils.after_pack_ops(function() load_now(ev) end)
+      return true
+    end
+
     if ev and type(ev) == 'table' and ev.buf then
       mark_group_fired(trigger_group_name, ev.buf)
     end

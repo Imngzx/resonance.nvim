@@ -451,4 +451,49 @@ test.run_suite('resonance.behavior.verylazy', {
         'the error does not name the event and the plugin: ' .. vim.inspect(notices))
     end,
   },
+
+  {
+    name = 'pack_get: event-triggered load waits until pack.get lock_sync finishes',
+    fn = function()
+      -- The first vim.pack.get() (e.g. from scanner.get_info() or register_builds)
+      -- runs lock_sync() and pumps the event loop while cloning missing lockfile
+      -- plugins with --no-checkout. Automatic loads firing during that pump must
+      -- wait until pack.get() returns instead of running :packadd/setup() on a
+      -- half-cloned directory.
+      local stub = test.stub_pack()
+      local name = fresh('locksync-race')
+      local pattern = 'ResonanceLockSyncRace_' .. name
+      local order = {}
+
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. name,
+        event = { 'User', pattern = pattern },
+        setup = function() order[#order + 1] = 'setup' end,
+      })
+
+      local pack_tbl = require('resonance.utils').get_pack()
+      local orig_get = pack_tbl.get
+      local fired = false
+      pack_tbl.get = function(...)
+        if not fired then
+          fired = true
+          order[#order + 1] = 'pack_get_start'
+          api.nvim_exec_autocmds('User', { pattern = pattern })
+          order[#order + 1] = 'pack_get_end'
+        end
+        return orig_get(...)
+      end
+
+      local ok, err = pcall(function()
+        require('resonance.scanner').get_info()
+        vim.wait(500, function() return #order >= 3 end)
+      end)
+      pack_tbl.get = orig_get
+      local _ = stub
+      if not ok then error(err, 0) end
+
+      test.assert_eq(table.concat(order, ','), 'pack_get_start,pack_get_end,setup',
+        'setup ran before pack.get lock_sync finished: ' .. table.concat(order, ','))
+    end,
+  },
 })

@@ -356,7 +356,7 @@ function M.load(config)
     end
 
     if ev and type(ev) == 'table' and ev.buf and api.nvim_buf_is_valid(ev.buf) then
-      mark_group_fired(trigger_group_name, ev.buf)
+      mark_group_fired(trigger_group_name, ev.buf, ev.event)
     end
 
     -- Track each member independently while sharing one group load callback.

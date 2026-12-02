@@ -391,6 +391,108 @@ test.run_suite('resonance.behavior.replay', {
       test.assert_true(max_depth <= 40, 'nesting depth exceeded the bound: ' .. max_depth)
     end,
   },
+
+  {
+    name = 'replay: a group registered on multiple events is replayed per event',
+    fn = function()
+      -- fired_groups used to be keyed only by (buf, group_name), without the
+      -- event. When one event fired for a group (either natively or earlier
+      -- in replay_for_buffer), every later event in that same group was
+      -- silently skipped.
+      local l = live()
+      local buf = api.nvim_create_buf(false, true)
+      local file = vim.fn.tempname()
+      vim.fn.writefile({ 'x' }, file)
+      api.nvim_buf_set_name(buf, file)
+
+      local counts = { BufReadPre = 0, BufReadPost = 0, BufEnter = 0, FileType = 0 }
+      local group = scratch_group('ResonanceReplayMultiEvent')
+      local events = { 'BufReadPre', 'BufReadPost', 'BufEnter', 'FileType' }
+      for i = 1, #events do
+        local name = events[i]
+        api.nvim_create_autocmd(name, {
+          group = group,
+          buf = buf,
+          callback = function() counts[name] = counts[name] + 1 end,
+        })
+      end
+
+      -- Only BufReadPre ran natively; the rest were missed.
+      api.nvim_exec_autocmds('BufReadPre', { buf = buf, modeline = false })
+      test.assert_eq(counts.BufReadPre, 1)
+      test.assert_eq(counts.BufReadPost, 0)
+
+      l.loader.replay_for_buffer(buf)
+      test.assert_eq(counts.BufReadPre, 1, 'BufReadPre should not re-fire')
+      test.assert_eq(counts.BufReadPost, 1, 'BufReadPost in the same group was skipped')
+      test.assert_eq(counts.BufEnter, 1, 'BufEnter in the same group was skipped')
+      test.assert_eq(counts.FileType, 1, 'FileType in the same group was skipped')
+
+      -- A second replay must not re-fire any of them.
+      l.loader.replay_for_buffer(buf)
+      test.assert_eq(counts.BufReadPre, 1)
+      test.assert_eq(counts.BufReadPost, 1)
+      test.assert_eq(counts.BufEnter, 1)
+      test.assert_eq(counts.FileType, 1)
+    end,
+  },
+
+  {
+    name = 'replay: an error in one group is reported and does not abort remaining replay',
+    fn = function()
+      -- If an earlier autocmd deletes a later group that was already in
+      -- fire_groups's snapshot, nvim_exec_autocmds raises Invalid 'group'.
+      -- Without pcall, that aborts the loop and skips all remaining groups
+      -- and events for the buffer.
+      local l = live()
+      local buf = api.nvim_create_buf(false, true)
+      local file = vim.fn.tempname()
+      vim.fn.writefile({ 'x' }, file)
+      api.nvim_buf_set_name(buf, file)
+
+      local same_event_ran = 0
+      local later_event_ran = 0
+
+      local deleter_group = scratch_group('ResonanceReplayDeleterGroup')
+      api.nvim_create_autocmd('BufReadPost', {
+        group = deleter_group,
+        buf = buf,
+        callback = function()
+          pcall(api.nvim_del_augroup_by_name, 'ResonanceReplayDoomedGroup')
+        end,
+      })
+
+      local doomed_group = scratch_group('ResonanceReplayDoomedGroup')
+      api.nvim_create_autocmd('BufReadPost', {
+        group = doomed_group,
+        buf = buf,
+        callback = function() end,
+      })
+
+      local good_group = scratch_group('ResonanceReplayGoodGroup')
+      api.nvim_create_autocmd('BufReadPost', {
+        group = good_group,
+        buf = buf,
+        callback = function() same_event_ran = same_event_ran + 1 end,
+      })
+
+      local later_group = scratch_group('ResonanceReplayLaterGroup')
+      api.nvim_create_autocmd('BufEnter', {
+        group = later_group,
+        buf = buf,
+        callback = function() later_event_ran = later_event_ran + 1 end,
+      })
+
+      local notices = capture_and_wait(function()
+        l.loader.replay_for_buffer(buf)
+      end, 200)
+
+      test.assert_eq(same_event_ran, 1, 'remaining group on the same event did not run')
+      test.assert_eq(later_event_ran, 1, 'subsequent event did not run after error')
+      test.assert_true(noticed(notices, 'ResonanceReplayDoomedGroup'),
+        'replay error was not reported via utils.notify: ' .. vim.inspect(notices))
+    end,
+  },
 })
 
 test.print_summary()

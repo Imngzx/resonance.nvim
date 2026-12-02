@@ -2,12 +2,16 @@
 -- buffer, and re-firing the ones a lazily loaded plugin missed.
 local M = {}
 
+local utils = require('resonance.utils')
+
 local api = vim.api
 local uv = vim.uv
 
 local get_autocmds = api.nvim_get_autocmds
 local exec_autocmds = api.nvim_exec_autocmds
 local pcall = pcall
+local tostring = tostring
+local vim_log_levels = vim.log.levels
 
 -- Guards against recursive event replay. Replaying an event re-fires the
 -- autocmds for it, which can re-enter load_now and start another replay.
@@ -32,7 +36,7 @@ local fired_events = {}
 -- past. Tracking the groups separately lets the replay give a late-registered
 -- trigger its chance, while still skipping the groups that already ran.
 --
--- Keyed by buffer, then by group name.
+-- Keyed by buffer, then by event, then by group name.
 local fired_groups = {}
 
 -- Keyed by buffer id. The GC suite checks that a wiped buffer leaves no key
@@ -64,23 +68,31 @@ local function mark_fired(event, buf)
   per_buf[event_fired_key(event)] = true
 end
 
--- Whether a trigger group has already run for a buffer.
-local function group_has_fired(group_name, buf)
-  if not group_name then return false end
+-- Whether a trigger group has already run for a buffer and event.
+local function group_has_fired(group_name, buf, event)
+  if not group_name or not event then return false end
   local per_buf = fired_groups[buf]
   if not per_buf then return false end
-  return per_buf[group_name] == true
+  local per_event = per_buf[event_fired_key(event)]
+  if not per_event then return false end
+  return per_event[group_name] == true
 end
 
--- Record that a trigger group has run for a buffer.
-local function mark_group_fired(group_name, buf)
-  if not group_name then return end
+-- Record that a trigger group has run for a buffer and event.
+local function mark_group_fired(group_name, buf, event)
+  if not group_name or not event then return end
   local per_buf = fired_groups[buf]
   if not per_buf then
     per_buf = {}
     fired_groups[buf] = per_buf
   end
-  per_buf[group_name] = true
+  local key = event_fired_key(event)
+  local per_event = per_buf[key]
+  if not per_event then
+    per_event = {}
+    per_buf[key] = per_event
+  end
+  per_event[group_name] = true
 end
 
 M.mark_group_fired = mark_group_fired
@@ -93,9 +105,10 @@ M.mark_group_fired = mark_group_fired
 -- Note: nvim_create_autocmd('BufRead') registers a BufReadPost autocmd (the
 -- two are aliases), so BufRead is tracked via BufReadPost.
 local TRACKED_EVENTS = { 'BufReadPre', 'BufReadPost', 'BufNewFile', 'BufEnter', 'FileType' }
+local TRACKER_GROUP_NAME = 'ResonanceEventTracker'
 local tracker_group = nil
 local function setup_event_tracker()
-  tracker_group = api.nvim_create_augroup('ResonanceEventTracker', { clear = true })
+  tracker_group = api.nvim_create_augroup(TRACKER_GROUP_NAME, { clear = true })
   for i = 1, #TRACKED_EVENTS do
     local name = TRACKED_EVENTS[i]
     api.nvim_create_autocmd(name, {
@@ -111,7 +124,7 @@ local function setup_event_tracker()
         for a = 1, #autocmds do
           local autocmd = autocmds[a]
           if autocmd.event == name and autocmd.group_name then
-            mark_group_fired(autocmd.group_name, args.buf)
+            mark_group_fired(autocmd.group_name, args.buf, name)
           end
         end
       end,
@@ -196,10 +209,19 @@ function M.replay_for_buffer(buf)
       -- the event actually being replayed.
       if autocmd.event == event then
         local group_name = autocmd.group_name
-        if group_name and not done[group_name] and not group_has_fired(group_name, buf) then
+        -- Never replay the tracker itself: its callback marks every group on
+        -- the event as already fired, which would skip all remaining groups.
+        if group_name and group_name ~= TRACKER_GROUP_NAME
+          and not done[group_name] and not group_has_fired(group_name, buf, event) then
           done[group_name] = true
-          mark_group_fired(group_name, buf)
-          api_exec(event, { buf = buf, group = group_name, modeline = false })
+          mark_group_fired(group_name, buf, event)
+          local ok, err = pcall(api_exec, event, { buf = buf, group = group_name, modeline = false })
+          if not ok then
+            utils.notify(
+              'Replay error for ' .. event .. ' (' .. group_name .. '): ' .. tostring(err),
+              vim_log_levels.ERROR
+            )
+          end
           any = true
         end
       end
@@ -306,7 +328,7 @@ local function fire_new_groups(event, target, data, existing, buf)
     -- the event actually being replayed.
     if group and autocmd.event == event and not existing[group] and not done[group] then
       done[group] = true
-      if buf then mark_group_fired(autocmd.group_name, buf) end
+      if buf then mark_group_fired(autocmd.group_name, buf, event) end
       target.group = group
       target.data = data
       target.modeline = false

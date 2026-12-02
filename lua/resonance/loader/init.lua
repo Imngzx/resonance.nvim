@@ -351,7 +351,7 @@ function M.load(config)
       return true
     end
 
-    if ev and type(ev) == 'table' and ev.buf then
+    if ev and type(ev) == 'table' and ev.buf and api.nvim_buf_is_valid(ev.buf) then
       mark_group_fired(trigger_group_name, ev.buf)
     end
 

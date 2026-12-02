@@ -127,7 +127,7 @@ end
 ---@param name string
 ---@return boolean ok, string|nil err
 function M.packadd_plugin(name)
-  local ok, err = pcall(nvim_cmd, { cmd = 'packadd', args = { name } }, {})
+  local ok, err = pcall(nvim_cmd, { cmd = 'packadd', args = { name }, magic = { file = false, bar = false } }, {})
   if ok then return true, nil end
   local msg = tostring(err)
   if msg:find('E919', 1, true) then return true, nil end

@@ -1138,6 +1138,157 @@ test.run_suite('resonance.loader.build', {
       if not ok then error(err, 0) end
     end,
   },
+
+  {
+    name = 'run_build: Lua hook returning vim.SystemObj records PID and is killed on hard timeout',
+    fn = function()
+      local builds = require('resonance.builds')
+      local root = vim.fn.tempname()
+      vim.fn.mkdir(root, 'p')
+      local name = ('sys-obj-timeout-%.0f'):format(uv.hrtime())
+      local lock_path = vim.fn.stdpath('state') .. '/resonance/locks/' .. name
+
+      local orig_timeout = builds.HARD_TIMEOUT_MS
+      builds.HARD_TIMEOUT_MS = 250
+
+      local spawned = nil
+      local probe = nil
+      local observed_pid = nil
+      local observed_lock_pid = nil
+      local done_ok, done_err = nil, nil
+
+      local ok, err = pcall(function()
+        build.run_build(name, root, function(dir)
+          spawned = vim.system({ 'sh', '-c', 'sleep 30' }, { cwd = dir, text = true })
+          -- Use a libuv timer (fast-event context) because SystemObj:wait()
+          -- pumps fast events only and defers vim.schedule/vim.defer_fn.
+          probe = uv.new_timer()
+          probe:start(50, 0, function()
+            if probe and not probe:is_closing() then probe:close() end
+            probe = nil
+            local st = builds.status(name)
+            observed_pid = st and st.pid or nil
+            local fd = uv.fs_open(lock_path, 'r', 438)
+            if fd then
+              local stat = uv.fs_fstat(fd)
+              observed_lock_pid = stat and (uv.fs_read(fd, stat.size, 0) or '') or ''
+              uv.fs_close(fd)
+            end
+          end)
+          return spawned
+        end, 'hash1', function(res_ok, res_err)
+          done_ok = res_ok
+          done_err = res_err
+        end)
+
+        vim.wait(2500, function() return done_ok ~= nil end, 20)
+        test.assert_true(spawned ~= nil and spawned.pid ~= nil, 'SystemObj was not created')
+        test.assert_eq(observed_pid, spawned.pid, 'builds.status().pid was not set for SystemObj hook')
+        test.assert_eq(observed_lock_pid, tostring(spawned.pid),
+          'lock file did not record SystemObj PID')
+        test.assert_false(done_ok, 'SystemObj build should have timed out')
+        test.assert_true(tostring(done_err):find('timed out', 1, true) ~= nil,
+          'expected timeout error, got: ' .. tostring(done_err))
+
+        local dead = vim.wait(2000, function() return not builds.pid_is_alive(spawned.pid) end, 20)
+        test.assert_true(dead, 'SystemObj child process was not killed on hard timeout')
+        local released = vim.wait(2000, function() return not builds.holds_lock(name) end, 20)
+        test.assert_true(released, 'cross-session lock was leaked after SystemObj hard timeout')
+
+        -- A :wait() that raises must also clear running_objects and release the lock.
+        local err_name = ('sys-obj-wait-err-%.0f'):format(uv.hrtime())
+        local err_ok, err_msg = nil, nil
+        build.run_build(err_name, root, function()
+          return {
+            pid = uv.os_getpid(),
+            wait = function() error('wait exploded', 0) end,
+          }
+        end, 'hash1', function(res_ok, res_err)
+          err_ok = res_ok
+          err_msg = res_err
+        end)
+        vim.wait(1500, function() return err_ok ~= nil end, 20)
+        test.assert_false(err_ok, 'raising :wait() should fail the build')
+        test.assert_true(tostring(err_msg):find('wait exploded', 1, true) ~= nil,
+          'raising :wait() error was lost: ' .. tostring(err_msg))
+        test.assert_false(builds.holds_lock(err_name), 'lock was leaked after raising :wait()')
+        clear_marker(err_name)
+      end)
+
+      builds.HARD_TIMEOUT_MS = orig_timeout
+      if probe and not probe:is_closing() then
+        pcall(uv.timer_stop, probe)
+        probe:close()
+      end
+      if spawned and spawned.pid and builds.pid_is_alive(spawned.pid) then
+        pcall(function() spawned:kill(9) end)
+      end
+      if builds.holds_lock(name) then builds.release_lock(name) end
+      clear_marker(name)
+      vim.fn.delete(root, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
+
+  {
+    name = 'run_build: same-session rebuild waits for timed-out child to exit before acquiring lock',
+    fn = function()
+      local builds = require('resonance.builds')
+      local root = vim.fn.tempname()
+      vim.fn.mkdir(root, 'p')
+      local name = ('timeout-same-session-%.0f'):format(uv.hrtime())
+
+      local orig_timeout = builds.HARD_TIMEOUT_MS
+      local orig_poll = build.LOCK_POLL_MS
+      builds.HARD_TIMEOUT_MS = 250
+      build.LOCK_POLL_MS = 50
+
+      local done1_ok, done1_err = nil, nil
+      local done2_ok, done2_err = nil, nil
+
+      local ok, err = pcall(function()
+        -- Build 1 ignores SIGTERM, so after HARD_TIMEOUT_MS it settles with
+        -- keep_lock = true while SystemObj:close() waits 2s to send SIGKILL.
+        build.run_build(name, root, "trap '' TERM; sleep 30", 'hash1', function(res_ok, res_err)
+          done1_ok = res_ok
+          done1_err = res_err
+        end)
+        vim.wait(1500, function() return done1_ok ~= nil end, 20)
+        test.assert_false(done1_ok, 'build 1 should have timed out')
+        test.assert_true(tostring(done1_err):find('timed out', 1, true) ~= nil,
+          'expected timeout error for build 1, got: ' .. tostring(done1_err))
+        test.assert_true(builds.holds_lock(name),
+          'lock should still be held while timed-out child is terminating')
+
+        -- Start Build 2 in the same Neovim session during the 2s grace window.
+        -- It must wait for Build 1's child to exit rather than re-entering the lock.
+        builds.HARD_TIMEOUT_MS = 5000
+        build.run_build(name, root, 'true', 'hash1', function(res_ok, res_err)
+          done2_ok = res_ok
+          done2_err = res_err
+        end)
+
+        -- Give Build 2 plenty of time to have finished if it had re-entered the lock.
+        vim.wait(300, function() return done2_ok ~= nil end, 20)
+        test.assert_true(done2_ok == nil,
+          'same-session build 2 re-entered the lock before timed-out child exited')
+
+        -- Once Build 1's child is SIGKILLed (~2s), Build 1 releases the lock
+        -- and Build 2 acquires it and succeeds.
+        local finished2 = vim.wait(4500, function() return done2_ok ~= nil end, 50)
+        test.assert_true(finished2, 'build 2 did not finish after timed-out child exited')
+        test.assert_true(done2_ok, 'build 2 failed: ' .. tostring(done2_err))
+        test.assert_false(builds.holds_lock(name), 'lock was not released after build 2')
+      end)
+
+      builds.HARD_TIMEOUT_MS = orig_timeout
+      build.LOCK_POLL_MS = orig_poll
+      if builds.holds_lock(name) then builds.release_lock(name) end
+      clear_marker(name)
+      vim.fn.delete(root, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
 })
 
 test.print_summary()

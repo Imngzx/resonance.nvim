@@ -336,7 +336,11 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
   -- that wrote the marker after the failure. A late second report could
   -- also overwrite the state of a newer build of the same plugin.
   local settled = false
+  local timed_out = false
+  local killed = false
   local started = false
+  local lock_owned = false
+  local lock_kept = false
 
   ---@param quiet? boolean settle without a notification
   ---@param keep_lock? boolean keep the cross-session lock until the killed child exits
@@ -356,12 +360,19 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
     -- this build is done. It is also disarmed: a build that is over must
     -- not be killed by a timer that is still armed.
     builds.disarm_hard_timeout(name)
-    -- Only a lock this session holds is released. A build that gave up
-    -- waiting on another session's lock must not delete that lock.
-    -- When a running child was just signalled on timeout, the lock stays
-    -- held until the child actually exits so no other session writes into
-    -- the same directory meanwhile.
-    if not keep_lock and builds.holds_lock(name) then builds.release_lock(name) end
+    -- Only a lock this build actually acquired is released. A build that
+    -- gave up waiting on another session's (or a terminating same-session
+    -- build's) lock must not delete it. When a running child was just
+    -- signalled on timeout, the lock stays held until the child actually
+    -- exits so no other build writes into the same directory meanwhile.
+    if lock_owned then
+      if keep_lock and builds.holds_lock(name) then
+        lock_kept = true
+      elseif not keep_lock and builds.holds_lock(name) then
+        builds.release_lock(name)
+      end
+      lock_owned = false
+    end
     running_objects[name] = nil
 
     -- `started` is false for a build that never got past builds.start():
@@ -438,6 +449,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
           async.sleep(M.LOCK_POLL_MS)
           locked = builds.acquire_lock(name, nil)
         end
+        lock_owned = true
         -- The other session may have finished the same build. The marker
         -- directory is shared, so its marker says whether it did.
         if read_marker(name) == curr_hash then
@@ -445,32 +457,45 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
           return
         end
       end
+      lock_owned = true
 
       -- The hard timeout kills the build if it runs too long. A build that
       -- runs for ten minutes is stuck, not slow.
-      builds.arm_hard_timeout(name, function(timeout_name)
+      local timeout_msg = 'the build timed out after ' ..
+        tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds'
+      local function kill_running(timeout_name)
+        if killed then return end
         local handle = running_objects[timeout_name]
-        if handle then
-          -- SystemObj:close() sends SIGTERM, escalates to SIGKILL after 2s,
-          -- and closes output pipes on exit so grandchildren inheriting stdio
-          -- cannot prevent on_exit from firing and releasing the lock.
-          if type(handle.close) == 'function' then
-            pcall(function() handle:close() end)
-          else
-            pcall(function() handle:kill(15) end)
-          end
+        if not handle then return end
+        killed = true
+        -- SystemObj:close() sends SIGTERM, escalates to SIGKILL after 2s,
+        -- and closes output pipes on exit so grandchildren inheriting stdio
+        -- cannot prevent on_exit from firing and releasing the lock.
+        if type(handle.close) == 'function' then
+          pcall(function() handle:close() end)
+        else
+          pcall(function() handle:kill(15) end)
+        end
+      end
+      builds.arm_hard_timeout(name, function(timeout_name)
+        if running_objects[timeout_name] then
+          kill_running(timeout_name)
           -- Keep the lock until the child process exits so another session
           -- does not write into the directory while it is still terminating.
-          finish(false, 'the build timed out after ' ..
-            tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds', nil, nil, true)
+          finish(false, timeout_msg, nil, nil, true)
         else
           -- No process has started yet (e.g. still queued on the semaphore):
           -- settle and release the lock now, and cancel the queued task so it
           -- cannot start later when a slot opens.
-          finish(false, 'the build timed out after ' ..
-            tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds')
+          finish(false, timeout_msg)
           if build_run then pcall(build_run.close, build_run) end
         end
+      end, nil, function(timeout_name)
+        -- Runs in the libuv timer's fast-event context so a blocking
+        -- SystemObj:wait() (which uses vim.wait(..., fast_only=true) and
+        -- defers vim.schedule callbacks) is still interrupted and killed.
+        timed_out = true
+        kill_running(timeout_name)
       end)
 
       if type(build_task) == 'function' then
@@ -497,7 +522,33 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             -- { code, stdout, stderr }.
             get_async().await(result)
           elseif type(result.wait) == 'function' then
-            local obj = result:wait()
+            if settled then return end
+            running_objects[name] = result
+            builds.set_pid(name, result.pid)
+            builds.update_lock_pid(name, result.pid)
+            local wait_ok, obj = pcall(result.wait, result)
+            if running_objects[name] == result then
+              running_objects[name] = nil
+            end
+            if settled then
+              if lock_kept then
+                lock_kept = false
+                if builds.holds_lock(name) then
+                  builds.release_lock(name)
+                end
+              end
+              return
+            end
+            if timed_out then
+              -- The fast-event timeout callback killed the child and unblocked
+              -- :wait() before the scheduled on_timeout ran. The child has now
+              -- exited, so settle as timed out and release the lock here.
+              finish(false, timeout_msg)
+              return
+            end
+            if not wait_ok then
+              error(obj, 0)
+            end
             -- The output is captured even on success: a build that exits 0
             -- while printing errors is a success by the exit code, but the
             -- output is what shows the user what happened.
@@ -535,13 +586,21 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             builds.update_lock_pid(name, handle.pid)
           end, function()
             -- If a hard timeout kept the lock while waiting for this child to
-            -- exit, release it now unless a newer build of the same plugin took over.
-            if settled and not builds.is_building(name) and builds.holds_lock(name) then
-              builds.release_lock(name)
+            -- exit, release it now so any queued same-session or cross-session
+            -- build can acquire it.
+            if lock_kept then
+              lock_kept = false
+              if builds.holds_lock(name) then
+                builds.release_lock(name)
+              end
             end
           end)
         end) --[[@as vim.SystemCompleted|nil]]
         if settled or not obj then return end
+        if timed_out then
+          finish(false, timeout_msg)
+          return
+        end
         -- The output is captured before the exit code is checked, so a
         -- failure has the output that caused it.
         builds.append_output(name, obj.stdout)

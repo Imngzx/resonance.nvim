@@ -293,6 +293,27 @@ test.run_suite('resonance.builds', {
   },
 
   {
+    name = 'the lock: same-session acquire_lock does not re-enter an already-held lock',
+    fn = function()
+      -- A timed-out build may keep its lock until the child exits. Another
+      -- build for the same plugin in the same Neovim session must not re-enter
+      -- the lock and write into the same directory concurrently.
+      local name = fresh_name('lock-no-reentry')
+      test.assert_true(builds.acquire_lock(name, uv.os_getpid()))
+      test.assert_false(builds.acquire_lock(name, nil),
+        'same-session acquire_lock(nil) re-entered an already-held lock')
+      test.assert_false(builds.acquire_lock(name, uv.os_getpid()),
+        'same-session acquire_lock(pid) re-entered an already-held lock')
+      test.assert_true(builds.holds_lock(name))
+      builds.release_lock(name)
+
+      test.assert_true(builds.acquire_lock(name, nil),
+        'lock could not be acquired after release')
+      builds.release_lock(name)
+    end,
+  },
+
+  {
     name = 'wait: a Ctrl-C ends the wait instead of running to the deadline',
     fn = function()
       -- vim.wait() does not raise on Ctrl-C: it returns false, -2. The

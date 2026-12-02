@@ -271,9 +271,24 @@ Function hook (receives plugin directory):
 
 A function hook may return the object it started the work with. The build
 is not marked as successful until that work has finished, so a hook that
-runs `vim.system()` or returns a promise is waited for:
+returns a `vim.async.Task`, a `vim.SystemObj`, or a promise is waited for.
+
+Returning `vim.system()` directly blocks via `:wait()` until the command
+finishes:
     build = function(dir)
       return vim.system({'cargo', 'build', '--release'}, {cwd = dir})
+    end
+
+For a non-blocking async hook, wrap `vim.system()` in `vim.async.run()`
+and `vim.async.await()`:
+    build = function(dir)
+      return vim.async.run(function()
+        local out = vim.async.await(3, vim.system,
+          {'cargo', 'build', '--release'}, {cwd = dir})
+        if out.code ~= 0 then
+          error(out.stderr or 'build failed', 0)
+        end
+      end)
     end
 
 Build runs automatically:

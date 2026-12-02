@@ -319,10 +319,17 @@ end
 ---
 --- The timer kills the build when it fires. The callback is given so the
 --- caller can do the killing -- this module does not run processes.
+---
+--- An optional `on_timeout_fast` runs directly in the libuv timer callback
+--- (fast-event context) before `on_timeout` is scheduled. That lets the
+--- caller interrupt a blocking `SystemObj:wait()` (which runs `vim.wait`
+--- with `fast_only = true` and defers `vim.schedule` callbacks until wait
+--- returns).
 ---@param name string
 ---@param on_timeout fun(name: string)
 ---@param timeout_ms number|nil defaults to HARD_TIMEOUT_MS
-function M.arm_hard_timeout(name, on_timeout, timeout_ms)
+---@param on_timeout_fast? fun(name: string)
+function M.arm_hard_timeout(name, on_timeout, timeout_ms, on_timeout_fast)
   local b = builds[name]
   if not b then b = ensure_build(name) end
   if b.hard_timeout then close_timer(b.hard_timeout) end
@@ -334,8 +341,14 @@ function M.arm_hard_timeout(name, on_timeout, timeout_ms)
     -- newer timer has replaced it, which closed this one already.
     if b.hard_timeout == timer then b.hard_timeout = nil end
     close_timer(timer)
-    -- The timer runs on the libuv thread, so the kill has to be scheduled
-    -- onto the main loop.
+    if on_timeout_fast then
+      local current = builds[name]
+      if current and current.state == 'running' then
+        on_timeout_fast(name)
+      end
+    end
+    -- The timer runs in a fast-event context, so settling the build (which
+    -- notifies waiters and user callbacks) has to be scheduled onto the main loop.
     schedule(function()
       local current = builds[name]
       if not current or current.state ~= 'running' then return end
@@ -485,12 +498,14 @@ end
 ---@param pid number|nil
 ---@return boolean acquired
 function M.acquire_lock(name, pid)
-  local path = lock_path(name)
-
   if held_locks[name] then
-    -- This session already holds the lock. The PID is simply updated.
-    return M.update_lock_pid(name, pid)
+    -- This session already holds the lock (for example, a timed-out build
+    -- whose child is still terminating during the SIGKILL grace window).
+    -- Do not allow a second build in the same session to re-enter it.
+    return false
   end
+
+  local path = lock_path(name)
 
   local dir = get_lock_dir()
   -- Not vim.fn.mkdir: a build waiting on another session's lock retries

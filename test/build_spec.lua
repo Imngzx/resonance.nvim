@@ -1081,6 +1081,23 @@ test.run_suite('resonance.loader.build', {
         'task error was lost: ' .. tostring(fail_err))
       clear_marker(fail_name)
 
+      -- Plain primitive return values (boolean, number) from a Lua build hook
+      -- must not raise when checking for handle methods.
+      local primitives = { true, 0 }
+      for i = 1, #primitives do
+        local pval = primitives[i]
+        local pname = ('fn-prim-%d-%.0f'):format(i, uv.hrtime())
+        local pok, perr = nil, nil
+        build.run_build(pname, root, function() return pval end, 'hash1', function(ok, err)
+          pok = ok
+          perr = err
+        end)
+        vim.wait(1500, function() return pok ~= nil end)
+        test.assert_true(pok,
+          'Lua build hook returning ' .. tostring(pval) .. ' failed: ' .. tostring(perr))
+        clear_marker(pname)
+      end
+
       vim.fn.delete(root, 'rf')
     end,
   },

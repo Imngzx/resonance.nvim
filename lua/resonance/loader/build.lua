@@ -483,31 +483,34 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         -- vim.async.Task (awaited via vim.async.await), and a vim.SystemObj
         -- with :wait() (as returned by vim.system).
         local result = build_task(dir)
-        if result and type(result.await) == 'function' then
-          local ok, err = result:await()
-          if not ok then
-            error(err or 'build failed', 0)
-          end
-        elseif result and (type(result.pwait) == 'function' or type(result.on_complete) == 'function') then
-          -- Neovim 0.13 vim.async.Task has no :await() method, only :wait()
-          -- (blocking) and vim.async.await(task) (cooperative). Handle it
-          -- before SystemObj so its return value is not parsed as
-          -- { code, stdout, stderr }.
-          get_async().await(result)
-        elseif result and type(result.wait) == 'function' then
-          local obj = result:wait()
-          -- The output is captured even on success: a build that exits 0
-          -- while printing errors is a success by the exit code, but the
-          -- output is what shows the user what happened.
-          if obj then
-            builds.append_output(name, obj.stdout)
-            builds.append_output(name, obj.stderr)
-          end
-          if obj and obj.code ~= 0 then
-            local msg = obj.stderr
-            if not msg or msg == '' then msg = obj.stdout end
-            if not msg or msg == '' then msg = 'command failed with code ' .. tostring(obj.code) end
-            error(msg, 0)
+        local rt = type(result)
+        if rt == 'table' or rt == 'userdata' then
+          if type(result.await) == 'function' then
+            local ok, err = result:await()
+            if not ok then
+              error(err or 'build failed', 0)
+            end
+          elseif type(result.pwait) == 'function' or type(result.on_complete) == 'function' then
+            -- Neovim 0.13 vim.async.Task has no :await() method, only :wait()
+            -- (blocking) and vim.async.await(task) (cooperative). Handle it
+            -- before SystemObj so its return value is not parsed as
+            -- { code, stdout, stderr }.
+            get_async().await(result)
+          elseif type(result.wait) == 'function' then
+            local obj = result:wait()
+            -- The output is captured even on success: a build that exits 0
+            -- while printing errors is a success by the exit code, but the
+            -- output is what shows the user what happened.
+            if obj then
+              builds.append_output(name, obj.stdout)
+              builds.append_output(name, obj.stderr)
+            end
+            if obj and obj.code ~= 0 then
+              local msg = obj.stderr
+              if not msg or msg == '' then msg = obj.stdout end
+              if not msg or msg == '' then msg = 'command failed with code ' .. tostring(obj.code) end
+              error(msg, 0)
+            end
           end
         end
       else

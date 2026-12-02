@@ -166,6 +166,61 @@ test.run_suite('resonance.loader.triggers', {
   },
 
   {
+    name = 'register_keys: teardown checks each mode individually and preserves plugin-owned modes',
+    fn = function()
+      -- A multi-mode keymap where the plugin takes over one mode during setup
+      -- must only tear down / restore the modes that still hold the stub.
+      local plugin_n = function() end
+      local teardown = triggers.register_keys({
+        keys = { { { 'n', 'x' }, '<leader>Pm' } },
+      }, function() end)
+      test.assert_eq(#teardown, 1)
+
+      vim.keymap.set('n', '<leader>Pm', plugin_n)
+      teardown[1]()
+
+      local function find_map(mode_name, suffix)
+        local maps = api.nvim_get_keymap(mode_name)
+        for i = 1, #maps do
+          if maps[i].lhs:find(suffix, 1, true) then return maps[i] end
+        end
+        return nil
+      end
+
+      local n_map = find_map('n', 'Pm')
+      local x_map = find_map('x', 'Pm')
+      pcall(vim.keymap.del, 'n', '<leader>Pm')
+      pcall(vim.keymap.del, 'x', '<leader>Pm')
+
+      test.assert_not_nil(n_map, 'plugin-owned n mapping was wiped out')
+      test.assert_eq(n_map.callback, plugin_n, 'plugin-owned n mapping callback changed')
+      test.assert_nil(x_map, 'stub in x mode was not removed')
+
+      -- Same check when rhs is provided: plugin-owned mode stays intact,
+      -- remaining stub mode is replaced with rhs.
+      local user_rhs = function() end
+      local plugin_n2 = function() end
+      local teardown2 = triggers.register_keys({
+        keys = { { { 'n', 'x' }, '<leader>Pr', user_rhs } },
+      }, function() end)
+      test.assert_eq(#teardown2, 1)
+
+      vim.keymap.set('n', '<leader>Pr', plugin_n2)
+      teardown2[1]()
+
+      local n_map2 = find_map('n', 'Pr')
+      local x_map2 = find_map('x', 'Pr')
+      pcall(vim.keymap.del, 'n', '<leader>Pr')
+      pcall(vim.keymap.del, 'x', '<leader>Pr')
+
+      test.assert_not_nil(n_map2, 'plugin-owned n mapping was wiped out')
+      test.assert_eq(n_map2.callback, plugin_n2, 'plugin-owned n mapping was overwritten by rhs')
+      test.assert_not_nil(x_map2, 'rhs was not restored in x mode')
+      test.assert_eq(x_map2.callback, user_rhs, 'x mode was not restored to user rhs')
+    end,
+  },
+
+  {
     name = 'register_ft: registers filetype autocmd',
     fn = function()
       local config = {ft = 'lua'}
@@ -190,6 +245,20 @@ test.run_suite('resonance.loader.triggers', {
   },
 
   {
+    name = 'register_ft: returns teardown that deletes its trigger augroup',
+    fn = function()
+      local group = triggers.trigger_group('ft-teardown-unit')
+      local teardown = triggers.register_ft({ ft = 'lua' }, function() end, group)
+      test.assert_eq(#teardown, 1, 'register_ft should return augroup teardown')
+      local before = api.nvim_get_autocmds({ group = group })
+      test.assert_eq(#before, 1)
+      teardown[1]()
+      local ok = pcall(api.nvim_get_autocmds, { group = group })
+      test.assert_false(ok, 'trigger augroup should be deleted by teardown')
+    end,
+  },
+
+  {
     name = 'register_all: calls all register functions',
     fn = function()
       local config = {
@@ -202,6 +271,21 @@ test.run_suite('resonance.loader.triggers', {
       local function load_now() loaded = true end
       triggers.register_all(config, load_now)
       test.assert_true(true)
+    end,
+  },
+
+  {
+    name = 'register_all: registers augroup teardown once for combined event and ft',
+    fn = function()
+      local group = triggers.trigger_group('all-teardown-unit')
+      local _, teardown = triggers.register_all({
+        event = 'BufReadPre',
+        ft = 'lua',
+      }, function() end, group, 'all-teardown-unit')
+      test.assert_eq(#teardown, 1, 'augroup teardown should be registered once')
+      teardown[1]()
+      local ok = pcall(api.nvim_get_autocmds, { group = group })
+      test.assert_false(ok, 'trigger augroup should be deleted by teardown')
     end,
   },
 })

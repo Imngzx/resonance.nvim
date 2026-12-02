@@ -491,8 +491,9 @@ function M.load(config)
     force_load_fns[parsed_names[i]] = load_now
   end
 
+  local group = (config.event or config.ft) and triggers.trigger_group(current_name) or nil
   trigger_teardown_before_setup, trigger_teardown, trigger_restore_before_setup =
-    triggers.register_all(config, load_now, triggers.trigger_group(current_name), current_name)
+    triggers.register_all(config, load_now, group, current_name)
 
   -- Schedule specs whose startup event already passed; re-check force_load_fns in
   -- case _reset() or re-registration happened before the next tick.

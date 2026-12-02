@@ -247,4 +247,70 @@ test.run_suite('resonance.gc', {
     end,
   },
 
+  {
+    name = 'gc: loading an ft-only spec releases its FileType augroup and stub',
+    fn = function()
+      -- A spec with ft (and no event) must still delete its trigger augroup
+      -- once loaded by another trigger (e.g. cmd), or its FileType autocmd
+      -- and augroup leak for the session.
+      test.stub_pack()
+      local l = live()
+      local n = 0
+      local function load_and_fire()
+        n = n + 1
+        local name = 'gc-ft-only-' .. n
+        local cmd_name = 'GcFtOnlyCmd' .. n
+        l.resonance.load({
+          src = 'https://github.com/test/' .. name,
+          ft = { 'gcftonly' .. n },
+          cmd = cmd_name,
+          setup = function()
+            api.nvim_create_user_command(cmd_name, function() end, {})
+          end,
+        })
+        vim.cmd(cmd_name)
+        pcall(api.nvim_del_user_command, cmd_name)
+      end
+
+      local _, refs = retained(100, load_and_fire)
+
+      local group_name = require('resonance.loader.triggers').trigger_group_name('gc-ft-only-' .. n)
+      local ok = pcall(api.nvim_get_autocmds, { group = group_name })
+      test.assert_false(ok, 'the ft-only trigger augroup was not deleted after load')
+      test.assert_true(refs < 20,
+        ('100 loaded ft-only specs left %d Lua callback refs alive'):format(refs))
+    end,
+  },
+
+  {
+    name = 'gc: cmd and keys-only specs do not create empty trigger augroups',
+    fn = function()
+      test.stub_pack()
+      local l = live()
+      local triggers = require('resonance.loader.triggers')
+
+      local cmd_plugin = 'gc-cmd-only-no-augroup'
+      l.resonance.load({
+        src = 'https://github.com/test/' .. cmd_plugin,
+        cmd = 'GcCmdOnlyNoAugroup',
+        setup = function() end,
+      })
+      local cmd_group = triggers.trigger_group_name(cmd_plugin)
+      local cmd_ok = pcall(api.nvim_get_autocmds, { group = cmd_group })
+      pcall(api.nvim_del_user_command, 'GcCmdOnlyNoAugroup')
+      test.assert_false(cmd_ok, 'cmd-only spec should not create a trigger augroup')
+
+      local keys_plugin = 'gc-keys-only-no-augroup'
+      l.resonance.load({
+        src = 'https://github.com/test/' .. keys_plugin,
+        keys = { { 'n', '<leader>Gko', function() end } },
+        setup = function() end,
+      })
+      local keys_group = triggers.trigger_group_name(keys_plugin)
+      local keys_ok = pcall(api.nvim_get_autocmds, { group = keys_group })
+      pcall(vim.keymap.del, 'n', '<leader>Gko')
+      test.assert_false(keys_ok, 'keys-only spec should not create a trigger augroup')
+    end,
+  },
+
 })

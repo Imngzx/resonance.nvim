@@ -4,6 +4,7 @@ local utils = require('resonance.utils')
 local api = vim.api
 local create_autocmd = api.nvim_create_autocmd
 local create_augroup = api.nvim_create_augroup
+local del_augroup_by_id = api.nvim_del_augroup_by_id
 local create_user_command = api.nvim_create_user_command
 local del_user_command = api.nvim_del_user_command
 local nvim_cmd = api.nvim_cmd
@@ -93,18 +94,16 @@ local function create_trigger(event_names, pattern, load_now, group, plugin)
     vim_log_levels.ERROR)
 end
 
--- Register event trigger autocmds
 ---@param config table
 ---@param load_now function
 ---@param group integer|nil augroup for the trigger autocmds
 ---@param name? string the plugin, for error messages
----@return function[] teardown callbacks that remove the registered triggers
-function M.register_event(config, load_now, group, name)
-  local teardown = {}
-  if not config.event then return teardown end
+---@return boolean registered whether any event autocmd was created
+local function register_event_autocmds(config, load_now, group, name)
+  if not config.event then return false end
 
   local events = utils.normalize_events(config.event)
-  if #events == 0 then return teardown end
+  if #events == 0 then return false end
 
   local plugin = name or 'plugin'
 
@@ -157,12 +156,25 @@ function M.register_event(config, load_now, group, name)
     end
   end
 
+  return true
+end
+
+-- Register event trigger autocmds
+---@param config table
+---@param load_now function
+---@param group integer|nil augroup for the trigger autocmds
+---@param name? string the plugin, for error messages
+---@return function[] teardown callbacks that remove the registered triggers
+function M.register_event(config, load_now, group, name)
+  local teardown = {}
+  if not register_event_autocmds(config, load_now, group, name) then return teardown end
+
   -- The whole trigger group goes away once the plugin is loaded: the
   -- sibling triggers of the same plugin are stubs that have done their
   -- job, and leaving them in place means they keep firing.
   if group then
     teardown[#teardown + 1] = function()
-      pcall(api.nvim_del_augroup_by_id, group)
+      pcall(del_augroup_by_id, group)
     end
   end
 
@@ -376,36 +388,39 @@ function M.register_keys(config, load_now, name)
       -- here because the lookup below has to walk the modes one by one.
       local modes = type(mode) == 'table' and mode or { mode }
 
-      -- True while the installed mapping is still the loading stub.
+      -- True while the installed mapping for a single mode is still the
+      -- loading stub.
       --
       -- The callback is the identity of the stub, so the comparison does
       -- not depend on how the lhs is spelled. That matters: the keymap
       -- API reports an lhs in its own notation, so '<C-x>' comes back as
       -- '<C-X>' and '<Space>' as a plain space. Comparing the callback
       -- sidesteps the notation entirely.
-      local function stub_is_installed()
-        if not stub_callback then return false end
-        -- A buffer-local stub goes with its buffer: once the buffer is wiped
-        -- there is nothing left to remove.
-        if is_buffer and not api.nvim_buf_is_valid(target_buf) then return false end
-        for i = 1, #modes do
-          local maps = is_buffer and buf_get_keymap(target_buf, modes[i]) or get_keymap(modes[i])
-          for m = 1, #maps do
-            if maps[m].callback == stub_callback then return true end
-          end
+      local function stub_in_mode(m_mode)
+        local maps = is_buffer and buf_get_keymap(target_buf, m_mode) or get_keymap(m_mode)
+        for m = 1, #maps do
+          if maps[m].callback == stub_callback then return true end
         end
         return false
       end
 
       local function restore_keymap()
-        -- Only the stub may be deleted. If the plugin already took the
-        -- mapping over, it owns it now and has to be left alone.
-        if not stub_is_installed() then return end
+        if not stub_callback then return end
+        -- A buffer-local stub goes with its buffer: once the buffer is wiped
+        -- there is nothing left to remove.
+        if is_buffer and not api.nvim_buf_is_valid(target_buf) then return end
 
         local del_opts = is_buffer and { buf = target_buf } or {}
-        pcall(del_keymap, mode, lhs, del_opts)
-        if rhs and config.restore_keys ~= false then
-          set_keymap(mode, lhs, rhs, restore_opts)
+        for i = 1, #modes do
+          local m_mode = modes[i]
+          -- Only the stub may be deleted. If the plugin already took the
+          -- mapping over in this mode, it owns it now and has to be left alone.
+          if stub_in_mode(m_mode) then
+            pcall(del_keymap, m_mode, lhs, del_opts)
+            if rhs and config.restore_keys ~= false then
+              set_keymap(m_mode, lhs, rhs, restore_opts)
+            end
+          end
         end
       end
 
@@ -459,6 +474,20 @@ function M.register_keys(config, load_now, name)
   return teardown
 end
 
+---@param config table
+---@param load_now function
+---@param group integer|nil augroup for the trigger autocmds
+---@return boolean registered whether a FileType autocmd was created
+local function register_ft_autocmds(config, load_now, group)
+  if not config.ft then return false end
+
+  local fts = type(config.ft) == 'string' and { config.ft } or config.ft
+  local opts = { pattern = fts, once = true, callback = load_now }
+  if group then opts.group = group end
+  create_autocmd('FileType', opts)
+  return true
+end
+
 -- Register filetype trigger autocmds
 ---@param config table
 ---@param load_now function
@@ -466,12 +495,13 @@ end
 ---@return function[] teardown callbacks that remove the registered autocmds
 function M.register_ft(config, load_now, group)
   local teardown = {}
-  if not config.ft then return teardown end
+  if not register_ft_autocmds(config, load_now, group) then return teardown end
 
-  local fts = type(config.ft) == 'string' and { config.ft } or config.ft
-  local opts = { pattern = fts, once = true, callback = load_now }
-  if group then opts.group = group end
-  create_autocmd('FileType', opts)
+  if group then
+    teardown[#teardown + 1] = function()
+      pcall(del_augroup_by_id, group)
+    end
+  end
   return teardown
 end
 
@@ -502,9 +532,17 @@ function M.register_all(config, load_now, group, name)
   -- would be gone once the stub was torn down.
   collect(M.register_cmd(config, load_now, before_setup, restore_before_setup))
 
-  collect(M.register_event(config, load_now, group, name))
+  register_event_autocmds(config, load_now, group, name)
   collect(M.register_keys(config, load_now, name))
-  collect(M.register_ft(config, load_now, group))
+  register_ft_autocmds(config, load_now, group)
+
+  -- Delete the shared trigger augroup once when the plugin loads, covering
+  -- both event and ft triggers without duplicate teardown callbacks.
+  if group then
+    teardown[#teardown + 1] = function()
+      pcall(del_augroup_by_id, group)
+    end
+  end
 
   return before_setup, teardown, restore_before_setup
 end

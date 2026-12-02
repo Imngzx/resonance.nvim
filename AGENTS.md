@@ -79,8 +79,8 @@ untracked file (for example via `.git/info/exclude`) and do not commit it.
   (`info.plugins.name[i]`, `.path[i]`, `.loaded[i]`, …). Add a per-plugin
   field as one more parallel array; do not convert to a list of tables.
   Use AoS only for a new list that does not come from an SoA structure.
-  - Iterate `for i = 1, info.total`, never `#t`: `rev` / `rev_to` /
-    `manifest` have holes on purpose, and `#` is unreliable with holes.
+  - Iterate `for i = 1, info.total`, never `#t`: `rev` / `rev_to`
+    have holes on purpose, and `#` is unreliable with holes.
   - Write every array at every index when adding an entry (see
     `append_disabled()` in the scanner).
   - Sort with `utils.sort_plugins()` + `utils.apply_sort()`, and list

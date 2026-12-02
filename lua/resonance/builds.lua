@@ -46,11 +46,6 @@ local vim_log_levels = vim.log.levels
 -- next check tries again.
 M.HARD_TIMEOUT_MS = 10 * 60 * 1000
 
--- How long a build may run before the user is told that it is still going.
--- A build that finishes in a fraction of a second never says anything --
--- the notification would be noise.
-M.NOTIFY_THRESHOLD_MS = 4000
-
 -- The states a build goes through.
 --
 --   pending  the build is queued but has not started

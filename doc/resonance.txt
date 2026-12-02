@@ -755,7 +755,7 @@ actually has.
         Get plugin information.
         opts: {info = boolean, offline = boolean}
         info=false (default): fast (~0.5 ms), from the vim.pack lockfile
-        info=true: also fills the `rev_to` and `manifest` arrays; slow,
+        info=true: also fills the `rev_to` array; slow,
             it runs git for every plugin and blocks until done. Branches
             and tags are not kept.
         offline=true (default): no `git fetch`; with info=true, `rev_to`

@@ -60,7 +60,6 @@ local function append_disabled(plugins, total, disabled_plugins)
       if plugins.rev then
         plugins.rev[total] = nil
         plugins.rev_to[total] = nil
-        plugins.manifest[total] = nil
       end
     end
   end
@@ -147,7 +146,7 @@ function M.get_info(opts)
   if pack then
     local ok, packs = pcall(pack.get, nil, { info = info_mode, offline = offline })
     if ok and type(packs) == 'table' then
-      local plugins = { name = {}, type = {}, path = {}, loaded = {}, disabled = {}, trigger = {}, rev = {}, rev_to = {}, manifest = {} }
+      local plugins = { name = {}, type = {}, path = {}, loaded = {}, disabled = {}, trigger = {}, rev = {}, rev_to = {} }
       local loaded_count, total_count = 0, 0
 
       local loaded_set = build_loaded_set()
@@ -167,7 +166,6 @@ function M.get_info(opts)
         plugins.disabled[total_count] = is_disabled
         plugins.rev[total_count] = p.rev
         plugins.rev_to[total_count] = info_mode and p.rev_to or nil
-        plugins.manifest[total_count] = info_mode and p.manifest or nil
 
         local path_lower = string_lower(string_gsub(norm_path, '\\', '/'))
         if path_lower:match('/core/opt/') then
@@ -192,7 +190,7 @@ function M.get_info(opts)
       total_count = append_disabled(plugins, total_count, disabled_plugins)
       local indices = utils.sort_plugins(plugins, total_count)
       local sorted_plugins = utils.apply_sort(plugins, indices, total_count,
-        { 'name', 'type', 'path', 'loaded', 'disabled', 'trigger', 'rev', 'rev_to', 'manifest' })
+        { 'name', 'type', 'path', 'loaded', 'disabled', 'trigger', 'rev', 'rev_to' })
 
       return {
         plugins = sorted_plugins,
@@ -207,7 +205,7 @@ function M.get_info(opts)
   return fallback_scan(plugin_triggers, disabled_plugins)
 end
 
--- Get detailed info for update checking (slow, fetches rev_to, manifest, branches, tags)
+-- Get detailed info for update checking (slow, fetches rev_to)
 function M.get_detailed_info()
   return M.get_info({ info = true, offline = false })
 end

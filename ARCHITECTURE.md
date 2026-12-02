@@ -167,8 +167,7 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
 - **State:** a build goes `pending → running → ok | failed`. Only the exit
   code decides the result, and the stdout/stderr tail is kept.
 - **Timeouts:** the hard timeout kills a build at 10 min
-  (`builds.HARD_TIMEOUT_MS`). `builds.NOTIFY_THRESHOLD_MS` (4 s) is
-  defined, but nothing reads it yet.
+  (`builds.HARD_TIMEOUT_MS`).
 - **Locks:** lock files in `stdpath('state')/resonance/locks` hold a PID
   and are checked for liveness. They stop two Neovim sessions from building
   the same plugin at once.

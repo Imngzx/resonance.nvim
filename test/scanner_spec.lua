@@ -51,24 +51,19 @@ test.run_suite('resonance.scanner', {
   },
 
   {
-    name = 'get_detailed_info: populates rev_to and manifest fields',
+    name = 'get_detailed_info: populates rev_to field',
     fn = function()
       local info = scanner.get_detailed_info()
       test.assert_not_nil(info.plugins.rev_to)
-      test.assert_not_nil(info.plugins.manifest)
 
-      -- rev_to/manifest are sparse (only resolvable plugins get a value), so
+      -- rev_to is sparse (only resolvable plugins get a value), so
       -- count entries instead of using #.
-      local rev_to_count, manifest_count = 0, 0
+      local rev_to_count = 0
       for _ in pairs(info.plugins.rev_to) do rev_to_count = rev_to_count + 1 end
-      for _ in pairs(info.plugins.manifest) do manifest_count = manifest_count + 1 end
       test.assert_true(rev_to_count > 0)
 
       -- No entry may fall outside the reported plugin range.
       for i in pairs(info.plugins.rev_to) do
-        test.assert_true(i >= 1 and i <= info.total)
-      end
-      for i in pairs(info.plugins.manifest) do
         test.assert_true(i >= 1 and i <= info.total)
       end
     end,
@@ -80,15 +75,14 @@ test.run_suite('resonance.scanner', {
       local fast = scanner.get_info()
       local detailed = scanner.get_detailed_info()
 
-      -- The fast path must not populate the detailed-only columns.
+      -- The fast path must not populate the detailed-only column.
       test.assert_nil(fast.plugins.rev_to[1])
-      test.assert_nil(fast.plugins.manifest[1])
 
       -- The detailed path must request info, so at least one plugin resolves a
-      -- target revision or manifest entry.
+      -- target revision.
       local populated = false
       for i = 1, detailed.total do
-        if detailed.plugins.rev_to[i] ~= nil or detailed.plugins.manifest[i] ~= nil then
+        if detailed.plugins.rev_to[i] ~= nil then
           populated = true
           break
         end

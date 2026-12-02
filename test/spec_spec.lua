@@ -55,6 +55,22 @@ test.run_suite('resonance.loader.spec', {
   },
 
   {
+    name = 'parse_config: member-level config alias normalizes to setup without mutating caller',
+    fn = function()
+      local fn_a = function() end
+      local fn_b = function() end
+      local fn_b_cfg = function() end
+      local member_a = {src = 'test/a', config = fn_a}
+      local member_b = {src = 'test/b', setup = fn_b, config = fn_b_cfg}
+      local config = {plugin = {member_a, member_b}, cmd = 'MultiCfg'}
+      local result = spec.parse_config(config)
+      test.assert_eq(result.plugin[1].setup, fn_a)
+      test.assert_eq(result.plugin[2].setup, fn_b)
+      test.assert_nil(member_a.setup, 'parse_config must not mutate caller member table')
+    end,
+  },
+
+  {
     name = 'parse_config: lazy=false sets VimEnter event',
     fn = function()
       local config = {src = 'test/repo', lazy = false}

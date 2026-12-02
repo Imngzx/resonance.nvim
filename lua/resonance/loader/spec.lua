@@ -184,6 +184,7 @@ function M.parse_config(config)
         for k, v in pairs(entry) do
           member_copy[k] = v
         end
+        member_copy.setup = member_copy.setup or member_copy.config
         copied_plugins[i] = member_copy
       else
         copied_plugins[i] = entry

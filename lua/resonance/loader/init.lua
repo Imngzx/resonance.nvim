@@ -242,18 +242,22 @@ local function load_dependencies(parsed_deps, visiting_path)
         pending_deps[#pending_deps + 1] = spec_name
       end
     else
-      pack = pack or get_pack()
-      local dep_ok, dep_err = pack.pack_install({ dep.raw })
-      if not dep_ok then
-        return 'Dependency install failed for ' .. dep.name .. ': ' .. dep_err, pending_deps
-      end
-      if not pack.is_installed(dep.name) then
-        return 'Dependency install failed for ' .. dep.name ..
-          ': plugin directory not found', pending_deps
-      end
-      local packadd_ok, packadd_err = pack.packadd_plugin(dep.name)
-      if not packadd_ok then
-        return 'Dependency packadd failed for ' .. dep.name .. ': ' .. packadd_err, pending_deps
+      local dep_state = plugin_state[dep.name]
+      if not (dep_state and dep_state.loaded) then
+        pack = pack or get_pack()
+        local dep_ok, dep_err = pack.pack_install({ dep.raw })
+        if not dep_ok then
+          return 'Dependency install failed for ' .. dep.name .. ': ' .. dep_err, pending_deps
+        end
+        if not pack.is_installed(dep.name) then
+          return 'Dependency install failed for ' .. dep.name ..
+            ': plugin directory not found', pending_deps
+        end
+        local packadd_ok, packadd_err = pack.packadd_plugin(dep.name)
+        if not packadd_ok then
+          return 'Dependency packadd failed for ' .. dep.name .. ': ' .. packadd_err, pending_deps
+        end
+        plugin_state[dep.name] = { loaded = true }
       end
     end
   end

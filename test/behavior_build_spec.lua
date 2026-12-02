@@ -553,6 +553,161 @@ test.run_suite('resonance.behavior.build', {
   },
 
   {
+    name = 'build: a command waits for an already-deferred dependency setup',
+    fn = function()
+      reset_builds()
+      test.stub_pack()
+
+      local dep = fresh_name('deferred-dep-wait-child')
+      local parent = fresh_name('deferred-dep-wait-parent')
+      clear_marker(dep)
+      clear_marker(parent)
+
+      local ev_pat = 'DeferredDepWait' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local cmd = 'DeferredDepWaitCmd' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local order = {}
+      local cmd_ran = false
+
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. dep,
+          event = { 'User', pattern = ev_pat },
+          build = 'sleep 0.25',
+          setup = function() order[#order + 1] = 'dep' end,
+        },
+        {
+          src = 'https://github.com/test/' .. parent,
+          cmd = cmd,
+          dependencies = { 'https://github.com/test/' .. dep },
+          setup = function()
+            order[#order + 1] = 'parent'
+            api.nvim_create_user_command(cmd, function() cmd_ran = true end, {})
+          end,
+        },
+      })
+
+      -- Load dep via automatic event so its setup is deferred.
+      api.nvim_exec_autocmds('User', { pattern = ev_pat, modeline = false })
+      test.assert_eq(#order, 0, 'dep setup should still be deferred')
+
+      -- Explicit user command must wait for dep's deferred setup before running parent setup.
+      vim.cmd(cmd)
+      pcall(api.nvim_del_user_command, cmd)
+      clear_marker(dep)
+      clear_marker(parent)
+
+      test.assert_true(cmd_ran, 'the real command did not run after waiting for deferred dep')
+      test.assert_eq(table.concat(order, ','), 'dep,parent',
+        'deferred dependency setup did not finish before parent setup')
+    end,
+  },
+
+  {
+    name = 'build: a command waiting on a deferred dependency falls back on timeout and Ctrl-C',
+    fn = function()
+      local setup_mod = require('resonance.loader.setup')
+      local orig_wait_ms = setup_mod.BUILD_WAIT_MS
+
+      -- 1) Timeout fallback
+      reset_builds()
+      test.stub_pack()
+      local dep1 = fresh_name('deferred-dep-timeout-child')
+      local parent1 = fresh_name('deferred-dep-timeout-parent')
+      clear_marker(dep1)
+      clear_marker(parent1)
+
+      local ev1 = 'DeferredDepTimeout' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local cmd1 = 'DeferredDepTimeoutCmd' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local order1 = {}
+
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. dep1,
+          event = { 'User', pattern = ev1 },
+          build = 'sleep 0.4',
+          setup = function() order1[#order1 + 1] = 'dep' end,
+        },
+        {
+          src = 'https://github.com/test/' .. parent1,
+          cmd = cmd1,
+          dependencies = { 'https://github.com/test/' .. dep1 },
+          setup = function() order1[#order1 + 1] = 'parent' end,
+        },
+      })
+
+      api.nvim_exec_autocmds('User', { pattern = ev1, modeline = false })
+      setup_mod.BUILD_WAIT_MS = 60
+      local ran_sync_1 = nil
+      local notices1 = h.with_capture(function()
+        pcall(vim.cmd, cmd1)
+        ran_sync_1 = #order1
+        vim.wait(100)
+      end)
+      setup_mod.BUILD_WAIT_MS = orig_wait_ms
+
+      local done1 = vim.wait(2000, function() return #order1 >= 2 end, 20)
+      clear_marker(dep1)
+      clear_marker(parent1)
+
+      test.assert_eq(ran_sync_1, 0, 'parent setup should have deferred after timeout')
+      test.assert_true(h.noticed(notices1, dep1),
+        'timeout fallback did not notify about pending dep: ' .. vim.inspect(notices1))
+      test.assert_true(done1, 'deferred parent setup never ran after dep finished')
+      test.assert_eq(table.concat(order1, ','), 'dep,parent')
+
+      -- 2) Ctrl-C (-2) interrupt fallback
+      reset_builds()
+      test.stub_pack()
+      local dep2 = fresh_name('deferred-dep-int-child')
+      local parent2 = fresh_name('deferred-dep-int-parent')
+      clear_marker(dep2)
+      clear_marker(parent2)
+
+      local ev2 = 'DeferredDepInt' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local cmd2 = 'DeferredDepIntCmd' .. string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local order2 = {}
+
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. dep2,
+          event = { 'User', pattern = ev2 },
+          build = 'sleep 0.3',
+          setup = function() order2[#order2 + 1] = 'dep' end,
+        },
+        {
+          src = 'https://github.com/test/' .. parent2,
+          cmd = cmd2,
+          dependencies = { 'https://github.com/test/' .. dep2 },
+          setup = function() order2[#order2 + 1] = 'parent' end,
+        },
+      })
+
+      api.nvim_exec_autocmds('User', { pattern = ev2, modeline = false })
+      local orig_vim_wait = vim.wait
+      local ran_sync_2 = nil
+      local notices2 = h.with_capture(function()
+        vim.wait = function() return false, -2 end
+        local ok, err = pcall(vim.cmd, cmd2)
+        vim.wait = orig_vim_wait
+        ran_sync_2 = #order2
+        vim.wait(100)
+        if not ok then error(err) end
+      end)
+      vim.wait = orig_vim_wait
+
+      local done2 = vim.wait(2000, function() return #order2 >= 2 end, 20)
+      clear_marker(dep2)
+      clear_marker(parent2)
+
+      test.assert_eq(ran_sync_2, 0, 'parent setup should have deferred after Ctrl-C interrupt')
+      test.assert_true(h.noticed(notices2, dep2),
+        'interrupt fallback did not notify about pending dep: ' .. vim.inspect(notices2))
+      test.assert_true(done2, 'deferred parent setup never ran after Ctrl-C interrupt')
+      test.assert_eq(table.concat(order2, ','), 'dep,parent')
+    end,
+  },
+
+  {
     name = 'build: utils.mkdir_p creates nested directories with backslash separators',
     fn = function()
       local utils = require('resonance.utils')

@@ -4,6 +4,8 @@ local builds = require('resonance.builds')
 local build = require('resonance.loader.build')
 
 local vim_log_levels = vim.log.levels
+local hrtime = vim.uv.hrtime
+local math_ceil = math.ceil
 local pcall = pcall
 local schedule = vim.schedule
 local type = type
@@ -11,7 +13,7 @@ local pairs = pairs
 local tostring = tostring
 
 -- How long an explicit user action waits for a build before deferring to background.
-local BUILD_WAIT_MS = 30000
+M.BUILD_WAIT_MS = 30000
 
 -- Plugins whose setup() is deferred waiting on a build or dependency setup.
 local setup_pending = {}
@@ -174,6 +176,41 @@ function M.start_builds(parsed_names)
   return building
 end
 
+---@param pending_deps string[]
+---@return string|nil
+local function first_pending_dep(pending_deps)
+  for i = 1, #pending_deps do
+    if setup_pending[pending_deps[i]] ~= nil then
+      return pending_deps[i]
+    end
+  end
+  return nil
+end
+
+-- Wait within `deadline` for every pending dependency's deferred setup() to complete.
+-- Handles Ctrl-C interrupt (-2) cleanly like builds.wait().
+---@param pending_deps string[]
+---@param deadline number hrtime deadline in nanoseconds
+---@return string|nil still_pending first dependency still pending on timeout/interrupt
+local function wait_pending_deps(pending_deps, deadline)
+  while true do
+    local pending = first_pending_dep(pending_deps)
+    if not pending then return nil end
+    local remaining_ms = (deadline - hrtime()) / 1e6
+    if remaining_ms <= 0 then
+      return pending
+    end
+    local step = remaining_ms < 50 and math_ceil(remaining_ms) or 50
+    if step < 1 then step = 1 end
+    local _, reason = vim.wait(step, function()
+      return first_pending_dep(pending_deps) == nil
+    end, 10)
+    if reason == -2 then
+      return first_pending_dep(pending_deps)
+    end
+  end
+end
+
 -- Run setup once per unloaded member, ordering around active builds: explicit
 -- user triggers (cmd/keys) wait up to BUILD_WAIT_MS; automatic loads defer.
 ---@param ctx ResonanceSetupCtx
@@ -188,21 +225,36 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
     if building[pi] then deferred[#deferred + 1] = pi end
   end
 
+  local deadline = user_initiated and (hrtime() + M.BUILD_WAIT_MS * 1e6) or nil
+
   -- Parent setup waits when any dependency still has a deferred setup.
   if pending_deps and #pending_deps > 0 then
-    defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps)
-    return
+    if deadline then
+      local still_pending = wait_pending_deps(pending_deps, deadline)
+      if still_pending then
+        defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps)
+        utils.notify('Still waiting for dependency ' .. still_pending ..
+          ' -- the plugin will be set up when it finishes',
+          vim_log_levels.WARN)
+        return
+      end
+    else
+      defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps)
+      return
+    end
   end
 
   local first_deferred = deferred[1] or (#parsed_names + 1)
   run_setups(ctx, member_loaded, 1, first_deferred - 1)
 
   if #deferred > 0 then
-    if user_initiated then
+    if deadline then
       local still_building = nil
       for i = 1, #deferred do
         local name = parsed_names[deferred[i]]
-        local ok = builds.wait(name, BUILD_WAIT_MS)
+        local remaining_ms = (deadline - hrtime()) / 1e6
+        if remaining_ms < 0 then remaining_ms = 0 end
+        local ok = builds.wait(name, remaining_ms)
         if not ok then
           local status = builds.status(name)
           -- Failed builds are finished, not running; run setup now.

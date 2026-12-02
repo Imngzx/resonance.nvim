@@ -463,4 +463,83 @@ test.run_suite('resonance.behavior.specs', {
       test.assert_eq(exists_b, 2, 'sibling cmd stub was lost after packadd failure')
     end,
   },
+
+  {
+    name = 'specs: multi-member spec runs member-level config functions',
+    fn = function()
+      test.stub_pack()
+      local a, b = fresh('multi-cfg-a'), fresh('multi-cfg-b')
+      local cmd = 'MultiCfg' .. run_id:sub(-4)
+      local ran = {}
+      _G.resonance.load({
+        plugin = {
+          {
+            src = 'https://github.com/test/' .. a,
+            config = function() ran[#ran + 1] = 'a' end,
+          },
+          {
+            src = 'https://github.com/test/' .. b,
+            config = function() ran[#ran + 1] = 'b' end,
+          },
+        },
+        cmd = cmd,
+      })
+      pcall(vim.cmd, cmd)
+      test.assert_eq(table.concat(ran, ','), 'a,b',
+        'member-level config functions did not run in order')
+    end,
+  },
+
+  {
+    name = 'specs: a raw dependency shared by two parents is installed and packadd-ed once',
+    fn = function()
+      local stub = test.stub_pack()
+      local dep = fresh('shared-raw-dep')
+      local p1, p2 = fresh('raw-parent-1'), fresh('raw-parent-2')
+      local cmd1 = 'RawParentA' .. run_id:sub(-4)
+      local cmd2 = 'RawParentB' .. run_id:sub(-4)
+
+      local pack_mod = require('resonance.loader.pack')
+      local orig_packadd = pack_mod.packadd_plugin
+      local dep_packadd_calls = 0
+      pack_mod.packadd_plugin = function(name)
+        if name == dep then dep_packadd_calls = dep_packadd_calls + 1 end
+        return orig_packadd(name)
+      end
+
+      local ok, err = pcall(function()
+        _G.resonance.load({
+          {
+            src = 'https://github.com/test/' .. p1,
+            cmd = cmd1,
+            dependencies = { { src = 'https://github.com/test/' .. dep } },
+          },
+          {
+            src = 'https://github.com/test/' .. p2,
+            cmd = cmd2,
+            dependencies = { { src = 'https://github.com/test/' .. dep } },
+          },
+        })
+        pcall(vim.cmd, cmd1)
+        pcall(vim.cmd, cmd2)
+      end)
+      pack_mod.packadd_plugin = orig_packadd
+      test.assert_true(ok, tostring(err))
+
+      local dep_add_calls = 0
+      local specs = added_specs(stub)
+      for i = 1, #specs do
+        local s = specs[i]
+        local src = type(s) == 'string' and s or (s.src or s[1])
+        if src and src:find(dep, 1, true) then
+          dep_add_calls = dep_add_calls + 1
+        end
+      end
+
+      test.assert_eq(dep_add_calls, 1, 'raw dep was passed to pack.add more than once')
+      test.assert_eq(dep_packadd_calls, 1, 'raw dep was packadd-ed more than once')
+      local st = _G.loader._internal.plugin_state[dep]
+      test.assert_true(st and st.loaded, 'raw dep was not marked loaded in plugin_state')
+    end,
+  },
 })

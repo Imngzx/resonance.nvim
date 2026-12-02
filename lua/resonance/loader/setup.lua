@@ -7,6 +7,7 @@ local vim_log_levels = vim.log.levels
 local hrtime = vim.uv.hrtime
 local math_ceil = math.ceil
 local pcall = pcall
+local error = error
 local schedule = vim.schedule
 local type = type
 local pairs = pairs
@@ -20,6 +21,11 @@ local setup_pending = {}
 
 -- Callbacks waiting for a plugin's deferred setup() to finish, keyed by plugin name.
 local setup_waiters = {}
+
+-- Depth of active synchronous waits (wait_pending_deps / builds.wait) on the
+-- call stack. A nested user-initiated load with pending_deps defers instead
+-- of blocking, because an outer wait frame may own the dependency's setup.
+local sync_wait_depth = 0
 
 -- Bumped on _reset() so scheduled deferred callbacks from a prior run no-op.
 local reset_gen = 0
@@ -228,6 +234,33 @@ local function wait_pending_deps(pending_deps, deadline)
   end
 end
 
+---@param names string[]
+local function mark_pending(names)
+  for i = 1, #names do
+    setup_pending[names[i]] = true
+  end
+end
+
+-- Track active synchronous waits and guarantee cleanup if the wait throws.
+---@param names string[]
+---@param gen integer
+---@param fn function
+---@return any
+local function with_sync_wait(names, gen, fn)
+  sync_wait_depth = sync_wait_depth + 1
+  local ok, result = pcall(fn)
+  if gen == reset_gen then
+    sync_wait_depth = sync_wait_depth - 1
+  end
+  if not ok then
+    if gen == reset_gen then
+      notify_setup_complete(names)
+    end
+    error(result, 0)
+  end
+  return result
+end
+
 -- Run setup once per unloaded member, ordering around active builds: explicit
 -- user triggers (cmd/keys) wait up to BUILD_WAIT_MS; automatic loads defer.
 ---@param ctx ResonanceSetupCtx
@@ -243,12 +276,21 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
     if building[pi] then deferred[#deferred + 1] = pi end
   end
 
+  local gen = reset_gen
   local deadline = user_initiated and (hrtime() + M.BUILD_WAIT_MS * 1e6) or nil
+  local marked_pending = false
 
   -- Parent setup waits when any dependency still has a deferred setup.
   if pending_deps and #pending_deps > 0 then
-    if deadline then
-      local still_pending = wait_pending_deps(pending_deps, deadline)
+    if deadline and sync_wait_depth == 0 then
+      -- Mark pending before pumping the event loop so dependents loaded mid-wait
+      -- observe setup_pending and wait for this plugin's setup() to finish.
+      mark_pending(parsed_names)
+      marked_pending = true
+      local still_pending = with_sync_wait(parsed_names, gen, function()
+        return wait_pending_deps(pending_deps, deadline)
+      end)
+      if gen ~= reset_gen then return end
       if still_pending then
         defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps, on_complete)
         utils.notify('Still waiting for dependency ' .. still_pending ..
@@ -267,21 +309,27 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
 
   if #deferred > 0 then
     if deadline then
-      local still_building = nil
-      for i = 1, #deferred do
-        local name = parsed_names[deferred[i]]
-        local remaining_ms = (deadline - hrtime()) / 1e6
-        if remaining_ms < 0 then remaining_ms = 0 end
-        local ok = builds.wait(name, remaining_ms)
-        if not ok then
-          local status = builds.status(name)
-          -- Failed builds are finished, not running; run setup now.
-          if not (status and status.state == 'failed') then
-            still_building = name
-            break
+      if not marked_pending then
+        mark_pending(parsed_names)
+        marked_pending = true
+      end
+      local still_building = with_sync_wait(parsed_names, gen, function()
+        for i = 1, #deferred do
+          local name = parsed_names[deferred[i]]
+          local remaining_ms = (deadline - hrtime()) / 1e6
+          if remaining_ms < 0 then remaining_ms = 0 end
+          local ok = builds.wait(name, remaining_ms)
+          if not ok then
+            local status = builds.status(name)
+            -- Failed builds are finished, not running; run setup now.
+            if not (status and status.state == 'failed') then
+              return name
+            end
           end
         end
-      end
+        return nil
+      end)
+      if gen ~= reset_gen then return end
       if not still_building then
         run_setups(ctx, member_loaded, first_deferred, #parsed_names)
       else
@@ -297,6 +345,9 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
 
   if not ctx.deferred then
     release_setups(ctx)
+    if marked_pending then
+      notify_setup_complete(parsed_names)
+    end
     if on_complete then
       on_complete()
     end
@@ -305,6 +356,7 @@ end
 
 function M._reset()
   reset_gen = reset_gen + 1
+  sync_wait_depth = 0
   for k in pairs(setup_pending) do setup_pending[k] = nil end
   for k in pairs(setup_waiters) do setup_waiters[k] = nil end
 end

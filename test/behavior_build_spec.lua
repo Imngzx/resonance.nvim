@@ -603,6 +603,180 @@ test.run_suite('resonance.behavior.build', {
   },
 
   {
+    name = 'build: a dependent loaded while a command waits for the build waits for the setup',
+    fn = function()
+      -- The defect: the command marks the plugin loaded, then waits for its
+      -- build with the event loop running. A timer that loaded a dependent
+      -- in that window found the plugin loaded and not pending, and ran the
+      -- dependent's setup() before the plugin's own.
+      reset_builds()
+      test.stub_pack()
+
+      local dep = fresh_name('sync-wait-dep')
+      local parent = fresh_name('sync-wait-parent')
+      clear_marker(dep)
+      clear_marker(parent)
+
+      local suffix = string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local ev_pat = 'SyncWaitDependent' .. suffix
+      local cmd = 'SyncWaitDepCmd' .. suffix
+      local order = {}
+
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. dep,
+          cmd = cmd,
+          build = 'sleep 0.4',
+          setup = function() order[#order + 1] = 'dep' end,
+        },
+        {
+          src = 'https://github.com/test/' .. parent,
+          event = { 'User', pattern = ev_pat },
+          dependencies = { 'https://github.com/test/' .. dep },
+          setup = function() order[#order + 1] = 'parent' end,
+        },
+      })
+
+      local fired = false
+      vim.defer_fn(function()
+        fired = true
+        api.nvim_exec_autocmds('User', { pattern = ev_pat, modeline = false })
+      end, 100)
+
+      pcall(vim.cmd, cmd)
+      local done = vim.wait(2000, function() return #order >= 2 end, 20)
+      vim.wait(50)
+      pcall(api.nvim_del_user_command, cmd)
+      clear_marker(dep)
+      clear_marker(parent)
+
+      test.assert_true(fired, 'the timer did not fire during the build wait')
+      test.assert_true(done, 'both setups did not run: ' .. table.concat(order, ','))
+      test.assert_eq(table.concat(order, ','), 'dep,parent',
+        'the dependent was set up before the plugin it depends on')
+
+      local setup_mod = require('resonance.loader.setup')
+      test.assert_false(setup_mod.is_pending(dep), 'dep pending flag leaked after sync wait')
+      test.assert_false(setup_mod.is_pending(parent), 'parent pending flag leaked after setup')
+    end,
+  },
+
+  {
+    name = 'build: timeout during a command wait keeps a mid-wait dependent ordered',
+    fn = function()
+      local setup_mod = require('resonance.loader.setup')
+      local orig_wait_ms = setup_mod.BUILD_WAIT_MS
+      reset_builds()
+      test.stub_pack()
+
+      local dep = fresh_name('sync-timeout-dep')
+      local parent = fresh_name('sync-timeout-parent')
+      clear_marker(dep)
+      clear_marker(parent)
+
+      local suffix = string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local ev_pat = 'SyncTimeoutDep' .. suffix
+      local cmd = 'SyncTimeoutDepCmd' .. suffix
+      local order = {}
+
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. dep,
+          cmd = cmd,
+          build = 'sleep 0.4',
+          setup = function() order[#order + 1] = 'dep' end,
+        },
+        {
+          src = 'https://github.com/test/' .. parent,
+          event = { 'User', pattern = ev_pat },
+          dependencies = { 'https://github.com/test/' .. dep },
+          setup = function() order[#order + 1] = 'parent' end,
+        },
+      })
+
+      vim.defer_fn(function()
+        api.nvim_exec_autocmds('User', { pattern = ev_pat, modeline = false })
+      end, 40)
+
+      setup_mod.BUILD_WAIT_MS = 120
+      h.with_capture(function() pcall(vim.cmd, cmd) end)
+      setup_mod.BUILD_WAIT_MS = orig_wait_ms
+
+      -- Immediately after timeout, dep must still be pending until its build finishes.
+      test.assert_true(setup_mod.is_pending(dep), 'dep pending flag dropped on timeout fallback')
+
+      local done = vim.wait(2000, function() return #order >= 2 end, 20)
+      vim.wait(50)
+      pcall(api.nvim_del_user_command, cmd)
+      clear_marker(dep)
+      clear_marker(parent)
+
+      test.assert_true(done, 'both setups did not run after timeout: ' .. table.concat(order, ','))
+      test.assert_eq(table.concat(order, ','), 'dep,parent')
+      test.assert_false(setup_mod.is_pending(dep), 'dep pending flag leaked after deferred finish')
+      test.assert_false(setup_mod.is_pending(parent), 'parent pending flag leaked after finish')
+    end,
+  },
+
+  {
+    name = 'build: a command run while another command waits for its dependency does not stall',
+    fn = function()
+      -- A second command that depends on the plugin whose command is
+      -- waiting cannot wait for it: the outer wait only returns after the
+      -- inner one. It defers instead of blocking until its own deadline.
+      local setup_mod = require('resonance.loader.setup')
+      local orig_wait_ms = setup_mod.BUILD_WAIT_MS
+      reset_builds()
+      test.stub_pack()
+
+      local dep = fresh_name('nested-wait-dep')
+      local parent = fresh_name('nested-wait-parent')
+      clear_marker(dep)
+      clear_marker(parent)
+
+      local suffix = string.format('%.0f', vim.uv.hrtime()):sub(-5)
+      local dep_cmd = 'NestedWaitDepCmd' .. suffix
+      local parent_cmd = 'NestedWaitParentCmd' .. suffix
+      local order = {}
+
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. dep,
+          cmd = dep_cmd,
+          build = 'sleep 0.3',
+          setup = function() order[#order + 1] = 'dep' end,
+        },
+        {
+          src = 'https://github.com/test/' .. parent,
+          cmd = parent_cmd,
+          dependencies = { 'https://github.com/test/' .. dep },
+          setup = function() order[#order + 1] = 'parent' end,
+        },
+      })
+
+      vim.defer_fn(function() pcall(vim.cmd, parent_cmd) end, 50)
+
+      setup_mod.BUILD_WAIT_MS = 3000
+      local t0 = vim.uv.hrtime()
+      h.with_capture(function() pcall(vim.cmd, dep_cmd) end)
+      local elapsed_ms = (vim.uv.hrtime() - t0) / 1e6
+      setup_mod.BUILD_WAIT_MS = orig_wait_ms
+
+      local done = vim.wait(2000, function() return #order >= 2 end, 20)
+      vim.wait(50)
+      pcall(api.nvim_del_user_command, dep_cmd)
+      pcall(api.nvim_del_user_command, parent_cmd)
+      clear_marker(dep)
+      clear_marker(parent)
+
+      test.assert_true(elapsed_ms < 1500,
+        'the nested command blocked until its deadline: ' .. elapsed_ms .. ' ms')
+      test.assert_true(done, 'both setups did not run: ' .. table.concat(order, ','))
+      test.assert_eq(table.concat(order, ','), 'dep,parent')
+    end,
+  },
+
+  {
     name = 'build: a command waiting on a deferred dependency falls back on timeout and Ctrl-C',
     fn = function()
       local setup_mod = require('resonance.loader.setup')

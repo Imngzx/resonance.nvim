@@ -1289,6 +1289,140 @@ test.run_suite('resonance.loader.build', {
       if not ok then error(err, 0) end
     end,
   },
+
+  {
+    name = 'run_build: fast-event timeout prevents queued command and SystemObj wait before scheduled callback',
+    fn = function()
+      local builds = require('resonance.builds')
+      local root = vim.fn.tempname()
+      vim.fn.mkdir(root, 'p')
+      local name1 = ('race-slot1-%.0f'):format(uv.hrtime())
+      local name2 = ('race-slot2-%.0f'):format(uv.hrtime())
+      local name3 = ('race-sysobj-%.0f'):format(uv.hrtime())
+      local spawned_marker = root .. '/build2_spawned'
+
+      local orig_arm = builds.arm_hard_timeout
+      local orig_set_pid = builds.set_pid
+      local captured = {}
+      local spawned_pids = {}
+
+      local ok, err = pcall(function()
+        -- Intercept arm_hard_timeout for name2 and name3 so we can fire
+        -- on_timeout_fast synchronously at the exact race point before the
+        -- scheduled on_timeout runs.
+        builds.arm_hard_timeout = function(bname, on_timeout, timeout_ms, on_timeout_fast)
+          if bname == name2 or bname == name3 then
+            captured[bname] = { on_timeout = on_timeout, on_timeout_fast = on_timeout_fast }
+            return
+          end
+          return orig_arm(bname, on_timeout, timeout_ms, on_timeout_fast)
+        end
+        builds.set_pid = function(bname, pid)
+          if bname == name2 or bname == name3 then
+            spawned_pids[bname] = pid
+          end
+          return orig_set_pid(bname, pid)
+        end
+
+        -- Case 1: Queued build on semaphore with concurrency = 1.
+        -- Build 1 holds the single slot; Build 2 queues behind it.
+        -- When Build 1 finishes, Semaphore:release() queues Build 2's wakeup
+        -- on vim.schedule BEFORE Build 1's on_done runs. Firing Build 2's
+        -- on_timeout_fast inside Build 1's on_done and scheduling on_timeout
+        -- afterwards guarantees Build 2 resumes with timed_out=true, settled=false.
+        build.configure({ concurrency = 1 })
+        local done1_ok = nil
+        local done2_ok, done2_err = nil, nil
+        local scheduled_timeout_ran = false
+
+        build.run_build(name1, root, 'sleep 0.15', 'hash1', function(res_ok)
+          done1_ok = res_ok
+          local cap = captured[name2]
+          if cap and cap.on_timeout_fast then
+            cap.on_timeout_fast(name2)
+            vim.schedule(function()
+              local st = builds.status(name2)
+              if st and st.state == 'running' then
+                scheduled_timeout_ran = true
+                cap.on_timeout(name2)
+              end
+            end)
+          end
+        end)
+
+        build.run_build(name2, root, 'touch ' .. vim.fn.shellescape(spawned_marker), 'hash1',
+          function(res_ok, res_err)
+            done2_ok = res_ok
+            done2_err = res_err
+          end)
+
+        local finished = vim.wait(3000, function()
+          return done1_ok ~= nil and done2_ok ~= nil
+        end, 20)
+        test.assert_true(finished, 'builds 1 and 2 did not settle')
+        test.assert_true(done1_ok, 'build 1 should have succeeded')
+        test.assert_false(done2_ok, 'queued build 2 should have settled as failed/timed out')
+        test.assert_true(tostring(done2_err):find('timed out', 1, true) ~= nil,
+          'expected timeout error for build 2, got: ' .. tostring(done2_err))
+        test.assert_true(spawned_pids[name2] == nil,
+          'queued build 2 spawned a process despite fast-event timeout (pid=' .. tostring(spawned_pids[name2]) .. ')')
+        test.assert_true(uv.fs_stat(spawned_marker) == nil,
+          'queued build 2 spawned its command despite fast-event timeout')
+        test.assert_false(scheduled_timeout_ran,
+          'build 2 settlement should not depend on the scheduled on_timeout callback')
+        test.assert_false(builds.holds_lock(name2),
+          'build 2 leaked its lock after fast-event timeout')
+
+        -- Case 2: Lua hook returning a SystemObj-like table after on_timeout_fast
+        -- has fired (timed_out=true, settled=false). It must not enter :wait().
+        local waited = false
+        local done3_ok, done3_err = nil, nil
+        build.run_build(name3, root, function()
+          local cap = captured[name3]
+          if cap and cap.on_timeout_fast then
+            cap.on_timeout_fast(name3)
+            vim.schedule(function()
+              local st = builds.status(name3)
+              if st and st.state == 'running' then
+                cap.on_timeout(name3)
+              end
+            end)
+          end
+          return {
+            pid = uv.os_getpid(),
+            wait = function()
+              waited = true
+              return { code = 0, stdout = '', stderr = '' }
+            end,
+          }
+        end, 'hash1', function(res_ok, res_err)
+          done3_ok = res_ok
+          done3_err = res_err
+        end)
+
+        local finished3 = vim.wait(2000, function() return done3_ok ~= nil end, 20)
+        test.assert_true(finished3, 'SystemObj build 3 did not settle')
+        test.assert_false(waited, 'SystemObj build 3 entered :wait() despite fast-event timeout')
+        test.assert_false(done3_ok, 'SystemObj build 3 should have settled as failed/timed out')
+        test.assert_true(tostring(done3_err):find('timed out', 1, true) ~= nil,
+          'expected timeout error for build 3, got: ' .. tostring(done3_err))
+        test.assert_false(builds.holds_lock(name3),
+          'build 3 leaked its lock after fast-event timeout')
+      end)
+
+      builds.arm_hard_timeout = orig_arm
+      builds.set_pid = orig_set_pid
+      build.configure({})
+      local cleanup_names = { name1, name2, name3 }
+      for i = 1, #cleanup_names do
+        local n = cleanup_names[i]
+        if builds.holds_lock(n) then builds.release_lock(n) end
+        clear_marker(n)
+      end
+      vim.fn.delete(root, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
 })
 
 test.print_summary()

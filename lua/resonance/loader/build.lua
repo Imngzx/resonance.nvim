@@ -522,6 +522,15 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             -- { code, stdout, stderr }.
             get_async().await(result)
           elseif type(result.wait) == 'function' then
+            if timed_out then
+              if type(result.close) == 'function' then
+                pcall(function() result:close() end)
+              elseif type(result.kill) == 'function' then
+                pcall(function() result:kill(15) end)
+              end
+              finish(false, timeout_msg)
+              return
+            end
             if settled then return end
             running_objects[name] = result
             builds.set_pid(name, result.pid)
@@ -569,8 +578,9 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         local obj = get_semaphore():with(function()
           -- The build may have timed out while queued for a concurrency slot.
           -- Do not spawn the command after it has already settled and released
-          -- its lock.
-          if settled then
+          -- its lock, or after the fast-event timeout callback has already
+          -- marked it timed out before the scheduled on_timeout runs.
+          if settled or timed_out then
             ---@diagnostic disable-next-line: return-type-mismatch
             return nil
           end
@@ -596,11 +606,11 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             end
           end)
         end) --[[@as vim.SystemCompleted|nil]]
-        if settled or not obj then return end
         if timed_out then
           finish(false, timeout_msg)
           return
         end
+        if settled or not obj then return end
         -- The output is captured before the exit code is checked, so a
         -- failure has the output that caused it.
         builds.append_output(name, obj.stdout)

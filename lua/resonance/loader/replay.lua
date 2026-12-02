@@ -326,7 +326,12 @@ local function fire_new_groups(event, target, data, existing, buf)
     local group = autocmd.group
     -- get_autocmds matches BufRead and BufReadPost together, so filter to
     -- the event actually being replayed.
-    if group and autocmd.event == event and not existing[group] and not done[group] then
+    -- A group that already ran for (buf, event) is skipped even when it is
+    -- missing from the snapshot: after a deferred setup the snapshot predates
+    -- the build, and a plugin loaded during the build has replayed its own
+    -- groups for this buffer already.
+    if group and autocmd.event == event and not existing[group] and not done[group]
+      and not (buf and group_has_fired(autocmd.group_name, buf, event)) then
       done[group] = true
       if buf then mark_group_fired(autocmd.group_name, buf, event) end
       target.group = group

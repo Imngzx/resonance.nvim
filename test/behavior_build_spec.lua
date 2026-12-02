@@ -782,6 +782,82 @@ test.run_suite('resonance.behavior.build', {
   },
 
   {
+    name = 'build: deferred replay does not re-fire a group that loaded during the build',
+    fn = function()
+      -- The defect: the deferred replay used the snapshot taken before A's
+      -- build. B, loaded by the same FileType during the build window,
+      -- replayed its own groups for the buffer then; A's deferred replay
+      -- saw B's groups as new and fired BufReadPost and FileType for them
+      -- a second time.
+      reset_builds()
+      test.stub_pack()
+
+      local a = fresh_name('deferred-snap-a')
+      local b = fresh_name('deferred-snap-b')
+      clear_marker(a)
+      clear_marker(b)
+
+      local file = vim.fn.tempname() .. '.lua'
+      vim.fn.writefile({ 'x = 1' }, file)
+      local a_hits = {}
+      local b_hits = {}
+
+      -- A is registered first, so its FileType trigger runs (and takes its
+      -- snapshot) before B has loaded.
+      _G.resonance.load({
+        {
+          src = 'https://github.com/test/' .. a,
+          event = { 'FileType', pattern = 'lua' },
+          build = 'sleep 0.3',
+          setup = function()
+            local group = h.scratch_group('ResonanceDeferredSnapA')
+            api.nvim_create_autocmd('BufReadPost', {
+              group = group,
+              callback = function(ev) a_hits[#a_hits + 1] = 'BufReadPost ' .. ev.buf end,
+            })
+          end,
+        },
+        {
+          src = 'https://github.com/test/' .. b,
+          event = { 'FileType', pattern = 'lua' },
+          setup = function()
+            local group = h.scratch_group('ResonanceDeferredSnapB')
+            api.nvim_create_autocmd('BufReadPost', {
+              group = group,
+              callback = function(ev) b_hits[#b_hits + 1] = 'BufReadPost ' .. ev.buf end,
+            })
+            api.nvim_create_autocmd('FileType', {
+              group = group,
+              pattern = 'lua',
+              callback = function(ev) b_hits[#b_hits + 1] = 'FileType ' .. ev.buf end,
+            })
+          end,
+        },
+      })
+
+      vim.cmd.edit(file)
+      local buf = api.nvim_get_current_buf()
+      local b_early = vim.deepcopy(b_hits)
+
+      local done = vim.wait(3000, function() return #a_hits >= 1 end, 20)
+      -- Let anything the deferred replay scheduled run.
+      vim.wait(100)
+      vim.cmd('bwipeout!')
+      clear_marker(a)
+      clear_marker(b)
+
+      local expected_b = { 'BufReadPost ' .. buf, 'FileType ' .. buf }
+      test.assert_true(vim.deep_equal(b_early, expected_b),
+        'B did not see the read during the build: ' .. vim.inspect(b_early))
+      test.assert_true(done, 'A deferred setup handler never fired')
+      test.assert_true(vim.deep_equal(a_hits, { 'BufReadPost ' .. buf }),
+        'A handlers saw ' .. vim.inspect(a_hits))
+      test.assert_true(vim.deep_equal(b_hits, expected_b),
+        'B handlers fired again on the deferred replay: ' .. vim.inspect(b_hits))
+    end,
+  },
+
+  {
     name = 'build: parent deferred on pending dependency replays triggering event after setup',
     fn = function()
       reset_builds()

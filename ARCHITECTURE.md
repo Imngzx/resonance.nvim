@@ -144,7 +144,7 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
 
 - The tracker records `BufReadPre`, `BufReadPost`, `BufNewFile`, `BufEnter`
   and `FileType` in `fired_events[buf][event]`. It also marks every augroup
-  that existed at that moment in `fired_groups[buf][group]`. Both tables are
+  that existed at that moment in `fired_groups[buf][event][group]`. Both tables are
   pruned on `BufWipeout`.
 - The augroup, not the event, is the unit of "already ran". An augroup
   registered after its event fired has not seen that event and still gets

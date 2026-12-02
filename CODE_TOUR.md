@@ -254,7 +254,7 @@ Five events are tracked: `BufReadPre`, `BufReadPost` (= `BufRead`),
 remembers:
 
 - `fired_events[buf][event] = true` — this event happened for this buffer.
-- `fired_groups[buf][group] = true` — for every augroup that had a handler
+- `fired_groups[buf][event][group] = true` — for every augroup that had a handler
   on that event at that moment: this group has seen it.
 
 Both tables are cleaned on `BufWipeout`.
@@ -303,7 +303,7 @@ VeryLazy registers many `BufReadPost` stubs. They all missed the read.
 
 Solution: for one buffer, fire `BufReadPre` + `BufReadPost` (existing
 file) or `BufNewFile` (new buffer), then `BufEnter` and `FileType`, each
-one once per augroup that is **not** in `fired_groups[buf]`. Each group is
+one once per augroup that is **not** in `fired_groups[buf][event]`. Each group is
 marked as it is fired, so calling it twice is safe.
 
 `init.lua` calls this for every open file right after VeryLazy. It is also

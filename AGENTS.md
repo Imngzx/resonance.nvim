@@ -56,7 +56,7 @@ untracked file (for example via `.git/info/exclude`) and do not commit it.
    `vim.notify` cannot be called from a fast-event context (an `async` task
    body, a libuv callback).
 5. **Triggers are grouped per plugin** (`Resonance_<plugin>` augroup).
-   The replay addresses groups, not events. `fired_groups[buf][group]` is
+   The replay addresses groups, not events. `fired_groups[buf][event][group]` is
    the unit of "already ran" — a group registered *after* its event fired
    has not seen that event and must still get its chance.
 6. **Never call `vim.pack.add(..., { load = true })` during init.**

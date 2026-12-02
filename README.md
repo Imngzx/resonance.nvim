@@ -203,6 +203,8 @@ useful for a plugin you just want installed and pinned, with no trigger of its
 own. An entry registered after startup (a `load()` call from a command or a
 late-sourced file) loads at once if its startup event is already over.
 
+> **Note:** Because Resonance defers `vim.pack.add()` until a lazy plugin's trigger fires, untriggered lazy plugins are `active = false` in `vim.pack`. Avoid running `:packdel ++all` directly (it deletes all inactive plugins); uninstall plugins through the Resonance panel (`d`) or by name instead.
+
 ### 📝 Complete Example
 
 ```lua

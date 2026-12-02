@@ -163,6 +163,12 @@ list:
     -- A single plugin can be passed on its own
     resonance.load({src = '...', event = '...'})
 
+Note: Because Resonance defers |vim.pack.add()| until a lazy plugin's
+trigger fires, untriggered lazy plugins remain inactive (`active = false`)
+in |vim.pack|. Avoid running `:packdel ++all` directly (it removes all
+inactive plugins); uninstall plugins from the Resonance panel (`d`) or by
+name instead.
+
 4.1 Lazy Loading Triggers                          *resonance-triggers*
 
 event - Load when autocmd fires:

@@ -97,7 +97,7 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
    tracked with an ordered `visiting_path`.
 2. Load the dependencies. A dependency that has its own spec goes through
    its own `load_now`. Any other dependency is installed with
-   `pack.add(..., { load = false })` and then `:packadd`ed. If a dependency
+   `pack.add(..., { load = noop_load })` and then `:packadd`ed. If a dependency
    fails, the parent is aborted.
 3. Install the members with `pack.add` inside `pcall` (`loader/pack.lua`).
    Then confirm on disk that each directory exists, because `:packadd`

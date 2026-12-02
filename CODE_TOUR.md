@@ -214,7 +214,7 @@ trigger fires
 3. already loaded? → return
 4. snapshot the augroups (for the replay, step 11)
 5. load dependencies ── fails? → stop, report, stay unloaded
-6. pack.add(members, { load = false })  ── fails? → stop, report  (loader/pack.lua)
+6. pack.add(members, { load = noop_load }) ── fails? → stop, report (loader/pack.lua)
 7. check every member's directory really exists                   (loader/pack.lua)
 8. remove command stubs
 9. :packadd each member ── fails? → stop, report, stay unloaded   (loader/pack.lua)

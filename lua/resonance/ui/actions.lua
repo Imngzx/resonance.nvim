@@ -229,7 +229,7 @@ function M.check_updates_network(only_names)
               return
             end
 
-            local ok, packs = pcall(pack.get, nil, { info = true, offline = true })
+            local ok, packs = utils.with_pack_op(pack.get, nil, { info = true, offline = true })
             if not ok or type(packs) ~= 'table' then
               finish_check()
               return
@@ -319,7 +319,7 @@ local function fetch_plugin_details(name)
   local task = async.run('resonance_ui_details', function()
     -- Yield once so the UI stays interactive.
     async.sleep(50)
-    local ok, packs = pcall(pack.get, { name }, { offline = true, info = true })
+    local ok, packs = utils.with_pack_op(pack.get, { name }, { offline = true, info = true })
     if not ok or type(packs) ~= 'table' or not packs[1] then return end
     -- The UI may have been closed while the fetch was running.
     if not st.state.buf then return end
@@ -364,25 +364,30 @@ function M.update_plugins(names)
     utils.notify('Updating ' .. table_concat(names, ', ') .. '...', vim_log_levels.INFO)
 
     schedule(function()
-      local ok, err = pcall(pack.update, names, { force = true, offline = false })
+      local ok, err = utils.with_pack_op(pack.update, names, { force = true, offline = false })
       st.state.updating = false
 
       if not ok then
         utils.notify('Pack update failed: ' .. tostring(err), vim_log_levels.ERROR)
       else
-        st.state.info = require('resonance.scanner').get_info()
         for i = 1, #names do
           local n = names[i]
           st.state.updates[n] = nil
           st.state.fetch_errors[n] = nil
-          for j = 1, st.state.info.total do
-            if st.state.info.plugins.name[j] == n then
-              st.state.commits[n] = st.get_local_hash(st.state.info.plugins.path[j])
-              break
+        end
+        if st.state.buf then
+          st.state.info = require('resonance.scanner').get_info()
+          for i = 1, #names do
+            local n = names[i]
+            for j = 1, st.state.info.total do
+              if st.state.info.plugins.name[j] == n then
+                st.state.commits[n] = st.get_local_hash(st.state.info.plugins.path[j])
+                break
+              end
             end
           end
+          render_mod.schedule_render()
         end
-        render_mod.schedule_render()
         utils.notify('Update complete. Please restart Nvim to apply changes.', vim_log_levels.INFO)
       end
     end)
@@ -476,7 +481,9 @@ function M.checkout_plugin(name)
           state.commits[name] = st.get_local_hash(path)
           state.updates[name] = nil
           state.fetch_errors[name] = nil
-          render_mod.schedule_render()
+          if state.buf then
+            render_mod.schedule_render()
+          end
           utils.notify(
             string_format("Checked out '%s' to '%s'.\nUpdate 'version' in config to persist.", name,
               target), 2)

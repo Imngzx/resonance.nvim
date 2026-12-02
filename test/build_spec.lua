@@ -1029,6 +1029,98 @@ test.run_suite('resonance.loader.build', {
         'the success notification was skipped:\n' .. text)
     end,
   },
+
+  {
+    name = 'run_build: Lua hook returning vim.async.Task is awaited properly',
+    fn = function()
+      local builds = require('resonance.builds')
+      local root = vim.fn.tempname()
+      vim.fn.mkdir(root, 'p')
+
+      -- Task returning a non-table truthy value and a table without `code`:
+      -- both used to fall into the vim.SystemObj :wait() branch and crash or fail.
+      local cases = {
+        { label = 'str', val = 'ok' },
+        { label = 'tbl', val = { done = true } },
+      }
+      for i = 1, #cases do
+        local c = cases[i]
+        local name = ('async-task-%s-%.0f'):format(c.label, uv.hrtime())
+        local done_ok, done_err = nil, nil
+        build.run_build(name, root, function()
+          return vim.async.run(function()
+            vim.async.sleep(20)
+            return c.val
+          end)
+        end, 'hash1', function(ok, err)
+          done_ok = ok
+          done_err = err
+        end)
+        vim.wait(1500, function() return done_ok ~= nil end)
+        test.assert_true(done_ok,
+          'vim.async.Task returning ' .. c.label .. ' failed: ' .. tostring(done_err))
+        test.assert_eq(builds.status(name).state, 'ok')
+        clear_marker(name)
+      end
+
+      -- A failing vim.async.Task must propagate its error.
+      local fail_name = ('async-task-fail-%.0f'):format(uv.hrtime())
+      local fail_ok, fail_err = nil, nil
+      build.run_build(fail_name, root, function()
+        return vim.async.run(function()
+          vim.async.sleep(20)
+          error('task boom', 0)
+        end)
+      end, 'hash1', function(ok, err)
+        fail_ok = ok
+        fail_err = err
+      end)
+      vim.wait(1500, function() return fail_ok ~= nil end)
+      test.assert_false(fail_ok, 'a failing vim.async.Task was reported as ok')
+      test.assert_true(tostring(fail_err):find('task boom', 1, true) ~= nil,
+        'task error was lost: ' .. tostring(fail_err))
+      clear_marker(fail_name)
+
+      vim.fn.delete(root, 'rf')
+    end,
+  },
+
+  {
+    name = 'run_build: hard timeout escalates via close() and releases lock when SIGTERM is ignored',
+    fn = function()
+      local builds = require('resonance.builds')
+      local root = vim.fn.tempname()
+      vim.fn.mkdir(root, 'p')
+      local name = ('timeout-sigterm-%.0f'):format(uv.hrtime())
+
+      local orig_timeout = builds.HARD_TIMEOUT_MS
+      -- Give the shell enough time to arm the SIGTERM trap before the timeout fires.
+      builds.HARD_TIMEOUT_MS = 250
+
+      local done_ok, done_err = nil, nil
+      local ok, err = pcall(function()
+        build.run_build(name, root, "trap '' TERM; sleep 30", 'hash1', function(res_ok, res_err)
+          done_ok = res_ok
+          done_err = res_err
+        end)
+        vim.wait(1500, function() return done_ok ~= nil end)
+        test.assert_false(done_ok, 'build should have timed out')
+        test.assert_true(tostring(done_err):find('timed out', 1, true) ~= nil,
+          'expected timeout error, got: ' .. tostring(done_err))
+
+        -- SystemObj:close() escalates SIGTERM -> SIGKILL after 2s and closes pipes,
+        -- so on_exit must fire and release the cross-session lock within ~3.5s.
+        local released = vim.wait(4000, function() return not builds.holds_lock(name) end, 50)
+        test.assert_true(released, 'cross-session lock was leaked after hard timeout')
+      end)
+
+      builds.HARD_TIMEOUT_MS = orig_timeout
+      if builds.holds_lock(name) then builds.release_lock(name) end
+      clear_marker(name)
+      vim.fn.delete(root, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
 })
 
 test.print_summary()

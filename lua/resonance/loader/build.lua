@@ -451,7 +451,14 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       builds.arm_hard_timeout(name, function(timeout_name)
         local handle = running_objects[timeout_name]
         if handle then
-          pcall(function() handle:kill(15) end)
+          -- SystemObj:close() sends SIGTERM, escalates to SIGKILL after 2s,
+          -- and closes output pipes on exit so grandchildren inheriting stdio
+          -- cannot prevent on_exit from firing and releasing the lock.
+          if type(handle.close) == 'function' then
+            pcall(function() handle:close() end)
+          else
+            pcall(function() handle:kill(15) end)
+          end
           -- Keep the lock until the child process exits so another session
           -- does not write into the directory while it is still terminating.
           finish(false, 'the build timed out after ' ..
@@ -472,15 +479,21 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         -- successful before that work finishes would make the next check
         -- skip a build that never completed.
         --
-        -- Two shapes are understood: a promise with await() (as returned by
-        -- vim.async), and a vim.SystemObj with wait() (as returned by
-        -- vim.system).
+        -- Three shapes are understood: a promise with :await(), a
+        -- vim.async.Task (awaited via vim.async.await), and a vim.SystemObj
+        -- with :wait() (as returned by vim.system).
         local result = build_task(dir)
         if result and type(result.await) == 'function' then
           local ok, err = result:await()
           if not ok then
             error(err or 'build failed', 0)
           end
+        elseif result and (type(result.pwait) == 'function' or type(result.on_complete) == 'function') then
+          -- Neovim 0.13 vim.async.Task has no :await() method, only :wait()
+          -- (blocking) and vim.async.await(task) (cooperative). Handle it
+          -- before SystemObj so its return value is not parsed as
+          -- { code, stdout, stderr }.
+          get_async().await(result)
         elseif result and type(result.wait) == 'function' then
           local obj = result:wait()
           -- The output is captured even on success: a build that exits 0

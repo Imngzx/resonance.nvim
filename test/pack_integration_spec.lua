@@ -216,6 +216,36 @@ test.run_suite('resonance.pack_integration', {
       test.assert_eq(extract(out, 'OK:'), 'true')
     end,
   },
+
+  {
+    name = 'pack_install: does not add the plugin to runtimepath before :packadd',
+    fn = function()
+      local root = temp_root()
+      local src = make_plugin_repo(root, 'resonance-nortp')
+      local resonance_dir = vim.fn.stdpath('data') .. '/site/pack/core/opt/resonance.nvim'
+
+      local out = run_isolated(root, ([[
+        vim.opt.runtimepath:append(%q)
+        local pack = require('resonance.loader.pack')
+        local ok, err = pack.pack_install({ { src = %q, name = 'resonance-nortp' } })
+        print('INSTALL:' .. tostring(ok) .. ':' .. tostring(err))
+        print('ON_DISK:' .. tostring(pack.is_installed('resonance-nortp')))
+        local in_rtp = false
+        local rtps = vim.api.nvim_list_runtime_paths()
+        for i = 1, #rtps do
+          if rtps[i]:find('resonance-nortp', 1, true) then
+            in_rtp = true
+            break
+          end
+        end
+        print('IN_RTP:' .. tostring(in_rtp))
+      ]]):format(resonance_dir, src))
+
+      test.assert_eq(extract(out, 'INSTALL:'), 'true:nil')
+      test.assert_eq(extract(out, 'ON_DISK:'), 'true')
+      test.assert_eq(extract(out, 'IN_RTP:'), 'false')
+    end,
+  },
 })
 
 test.print_summary()

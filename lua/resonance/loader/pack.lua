@@ -54,6 +54,10 @@ function M.after_installs(fn)
   after_installs[#after_installs + 1] = fn
 end
 
+-- Passed as `load` to vim.pack.add so it installs without running `:packadd!`
+-- (which `load = false` does, adding the plugin to runtimepath prematurely).
+local function noop_load() end
+
 --- Install specs with vim.pack.add (captures errors instead of raising).
 ---@param specs table[]
 ---@return boolean ok, string|nil err
@@ -61,7 +65,7 @@ function M.pack_install(specs)
   local pack = utils.get_pack()
   if not (pack and pack.add) then return true, nil end
   installs_running = installs_running + 1
-  local ok, err = pcall(pack.add, specs, { confirm = false, load = false })
+  local ok, err = pcall(pack.add, specs, { confirm = false, load = noop_load })
   installs_running = installs_running - 1
   -- Schedule so the caller finishes setup() before VeryLazy runs.
   if installs_running == 0 and #after_installs > 0 then

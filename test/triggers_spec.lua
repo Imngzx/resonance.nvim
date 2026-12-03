@@ -68,25 +68,23 @@ test.run_suite('resonance.loader.triggers', {
   },
 
   {
-    name = 'register_keys: registers keymaps',
-    fn = function()
-      local config = {keys = {{'n', '<leader>tt', function() end, {desc = 'Test'}}}}
-      local loaded = false
-      local function load_now() loaded = true end
-      triggers.register_keys(config, load_now)
-      -- Keymaps are registered, hard to test directly without pressing
-      test.assert_true(true)
-    end,
-  },
-
-  {
     name = 'register_keys: handles function returning keymaps',
     fn = function()
-      local config = {keys = function() return {{'n', '<leader>tf', function() end}} end}
-      local loaded = false
-      local function load_now() loaded = true end
-      triggers.register_keys(config, load_now)
-      test.assert_true(true)
+      local lhs = '<leader>tf'
+      pcall(vim.keymap.del, 'n', lhs)
+      local config = { keys = function() return { { 'n', lhs, function() end, { desc = 'FnKey' } } } end }
+      local teardown = triggers.register_keys(config, function() end)
+      local maps = api.nvim_get_keymap('n')
+      local found = nil
+      for i = 1, #maps do
+        if maps[i].lhs:find('tf', 1, true) and maps[i].desc == 'FnKey' then
+          found = maps[i]
+          break
+        end
+      end
+      for i = 1, #teardown do teardown[i]() end
+      pcall(vim.keymap.del, 'n', lhs)
+      test.assert_not_nil(found, 'keymap returned by keys() function was not registered')
     end,
   },
 
@@ -255,22 +253,6 @@ test.run_suite('resonance.loader.triggers', {
       teardown[1]()
       local ok = pcall(api.nvim_get_autocmds, { group = group })
       test.assert_false(ok, 'trigger augroup should be deleted by teardown')
-    end,
-  },
-
-  {
-    name = 'register_all: calls all register functions',
-    fn = function()
-      local config = {
-        event = 'BufReadPre',
-        cmd = 'TestCmd',
-        ft = 'lua',
-        keys = {{'n', '<leader>ta', function() end}},
-      }
-      local loaded = false
-      local function load_now() loaded = true end
-      triggers.register_all(config, load_now)
-      test.assert_true(true)
     end,
   },
 

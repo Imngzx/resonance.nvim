@@ -420,6 +420,10 @@ Keys (`bind_keys`, `ui/init.lua`, customizable via `ui.keys`):
 3. For every plugin where `rev ≠ rev_to`: `git log --oneline rev..rev_to`,
    shown under the plugin.
 
+Context-sensitive retry: pressing `r` on a plugin row in `Fetch Failed`
+retries that plugin only, and pressing `r` on the `Fetch Failed` section
+header retries all failed plugins. Anywhere else, `r` runs a full check.
+
 The panel's git processes (fetch, log, checkout) run with
 `utils.git_env()`: the environment without `GIT_DIR`, `GIT_WORK_TREE` and
 `GIT_INDEX_FILE`, which would otherwise point git at another repository.
@@ -444,9 +448,10 @@ Small rules: the folder's own `init.lua` is read first as the module
 skipped by the parent import; errors go to `opts.on_error` or a
 notification.
 
-> **Careful:** `import()` recognises a positional spec only when its first
-> element contains `://`. `{ 'git@host:user/repo' }` works with `load()`
-> but is silently ignored by `import()`; write it with `src = …` there.
+> **Careful:** `import()` recognises a positional spec when its first
+> element contains `://` or matches `git@host:path`. Local paths (and any
+> other source) are silently ignored as positional entries by `import()`;
+> write them with `src = …` there.
 
 ---
 

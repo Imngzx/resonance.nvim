@@ -421,9 +421,9 @@ Rules:
   its own return value is then not imported.
 - A folder imported on its own ("plugins.core") is skipped by a later
   import of its parent ("plugins"), so its specs register once.
-- A spec written with the URL as its first element is recognized by the
-  "://" in it. Write any other source (`git@host:user/repo`, a local
-  path) as `src = ...`, or the file's return value is ignored.
+- A spec written with the URL as its first element is recognized by
+  "://" or `git@host:path`. Write local paths as `src = ...`, or the
+  file's return value is ignored.
 - `priority` orders the specs within one import() call, highest first
   (default 0, ties in name order); give your colorscheme 1000. It is
   stripped before load(). A non-number is reported and counts as 0.
@@ -461,7 +461,7 @@ The UI options are set through `resonance.setup()`:
 In the Resonance UI buffer (action name in parentheses):
 
     <CR>         Toggle plugin details (toggle_details)
-    r            Check for updates over the network (resonate)
+    r            Check for updates, or retry failed fetches (resonate)
     u            Update plugin under cursor (update)
     U            Update all plugins with pending updates (update_all)
     s            Skip update for plugin under cursor (skip)
@@ -503,6 +503,11 @@ directories (oil.nvim, nvim-tree, mini.files).
 A `git fetch` started by `r` is stopped after 60 seconds. The plugins it
 was stopped for are named in a warning and are not checked for updates;
 the others are listed as usual.
+
+When `r` is pressed on a plugin row in the "Fetch Failed" section, it
+retries fetching that plugin only. When pressed on the "Fetch Failed"
+section header, it retries all failed plugins. Anywhere else, it runs
+a full Resonate check.
 
 The git commands of the panel (`r` and `c`) ignore `GIT_DIR`,
 `GIT_WORK_TREE` and `GIT_INDEX_FILE`, as vim.pack does. Neovim started
@@ -687,9 +692,6 @@ actually has.
 
     loader.get_replay_info()
         Returns: event replay information for loaded plugins.
-
-    loader._get_event_chain_internal(event, buf, data)
-        Get autocmd chain for event replay.
 
     loader.build_hooks
         Table of plugin_name -> build_task (string|function)

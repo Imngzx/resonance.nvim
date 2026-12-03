@@ -4,6 +4,7 @@
 dofile('test/runner.lua')
 
 dofile('test/spec_spec.lua')
+dofile('test/utils_spec.lua')
 dofile('test/triggers_spec.lua')
 dofile('test/build_spec.lua')
 dofile('test/builds_spec.lua')

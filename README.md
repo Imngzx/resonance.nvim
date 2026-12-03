@@ -472,7 +472,7 @@ fire `VeryLazy` themselves; delete the call from your config.
 - `u` : Update the plugin at the cursor (`vim.pack.update()`).
 - `dd`: Delete the plugin at the cursor.
 - `c` : Check out an available branch, commit, or tag.
-- `r` : Resonate: `git fetch` every plugin, then list the pending updates with their commits (`:h resonance-resonate-config`).
+- `r` : Resonate: `git fetch` every plugin, then list the pending updates with their commits (on a `Fetch Failed` row, retries that plugin; on the `Fetch Failed` header, retries all failed plugins; `:h resonance-resonate-config`).
 - `S` : Search inside plugins source code (Powered by Snacks.picker / Telescope / Native vimgrep).
 - `A` : Check Dependency Graph (DAG) and Event Replay.
 - `s` : Skip plugin update.

@@ -372,10 +372,12 @@ function M.register_keys(config, load_now, name)
       if is_expr then
         -- An <expr> stub runs under Neovim's textlock, where loading a plugin
         -- (:packadd, setup(), buffer/window changes) fails with E523/E565.
-        -- Strip expr from the loading stub while keeping restore_opts.expr so
-        -- the real mapping is restored as an <expr> mapping after load.
+        -- Strip expr (and replace_keycodes, which Neovim rejects without expr)
+        -- from the loading stub while keeping restore_opts intact so the real
+        -- mapping is restored as an <expr> mapping after load.
         opts = vim.tbl_extend('force', {}, opts)
         opts.expr = nil
+        opts.replace_keycodes = nil
       end
 
       -- Put the real mapping back in place, and drop the loading stub.
@@ -464,7 +466,7 @@ function M.register_keys(config, load_now, name)
             if type(evaluated) == 'string' or type(evaluated) == 'number' then
               local expr_str = tostring(evaluated)
               if expr_str ~= '' then
-                local term_key = opts.replace_keycodes ~= false
+                local term_key = restore_opts.replace_keycodes ~= false
                   and replace_termcodes(expr_str, true, false, true)
                   or expr_str
                 feedkeys(term_key, feed_mode, false)

@@ -901,6 +901,119 @@ test.run_suite('resonance.behavior.triggers', {
       pcall(vim.keymap.del, 'n', lhs)
     end,
   },
+
+  {
+    name = 'triggers: expr=true with replace_keycodes=false registers stub and skips termcode replacement',
+    fn = function()
+      test.stub_pack()
+      local buf = api.nvim_create_buf(false, true)
+      api.nvim_set_current_buf(buf)
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+
+      local lhs = '<leader>Er'
+      pcall(vim.keymap.del, 'n', lhs)
+
+      local setup_ran = false
+      local esc = api.nvim_replace_termcodes('<Esc>', true, false, true)
+      local expr_fn = function() return 'i<bar>' .. esc end
+      _G.resonance.load({
+        src = 'https://github.com/test/expr-replace-keycodes-false',
+        keys = { { 'n', lhs, expr_fn, { expr = true, replace_keycodes = false } } },
+        setup = function()
+          api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+          setup_ran = true
+        end,
+      })
+
+      local function find_map()
+        local maps = api.nvim_get_keymap('n')
+        for i = 1, #maps do
+          if maps[i].lhs == leader_lhs('Er') then return maps[i] end
+        end
+        return nil
+      end
+
+      local stub = find_map()
+      test.assert_not_nil(stub, 'expr keymap stub with replace_keycodes=false was not registered')
+      test.assert_eq(stub.expr, 0, 'loading stub must not have expr=true')
+
+      local keys = api.nvim_replace_termcodes(lhs, true, false, true)
+      api.nvim_feedkeys(keys, 'tx', false)
+
+      test.assert_true(setup_ran, 'setup() did not run on first keypress')
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], '<bar>',
+        'replace_keycodes=false should not replace <bar> on first keypress')
+
+      local restored = find_map()
+      test.assert_not_nil(restored, 'real expr keymap was not restored')
+      test.assert_eq(restored.expr, 1, 'restored keymap lost expr=true')
+      test.assert_eq(restored.replace_keycodes, 0, 'restored keymap lost replace_keycodes=false')
+      test.assert_eq(restored.callback, expr_fn, 'restored keymap callback mismatch')
+
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+      api.nvim_feedkeys(keys, 'tx', false)
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], '<bar>',
+        'restored mapping with replace_keycodes=false did not preserve literal keycodes')
+
+      pcall(vim.keymap.del, 'n', lhs)
+    end,
+  },
+
+  {
+    name = 'triggers: expr=true with replace_keycodes=true registers stub and replaces termcodes',
+    fn = function()
+      test.stub_pack()
+      local buf = api.nvim_create_buf(false, true)
+      api.nvim_set_current_buf(buf)
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+
+      local lhs = '<leader>Et'
+      pcall(vim.keymap.del, 'n', lhs)
+
+      local setup_ran = false
+      local expr_fn = function() return 'i<bar><Esc>' end
+      _G.resonance.load({
+        src = 'https://github.com/test/expr-replace-keycodes-true',
+        keys = { { 'n', lhs, expr_fn, { expr = true, replace_keycodes = true } } },
+        setup = function()
+          api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+          setup_ran = true
+        end,
+      })
+
+      local function find_map()
+        local maps = api.nvim_get_keymap('n')
+        for i = 1, #maps do
+          if maps[i].lhs == leader_lhs('Et') then return maps[i] end
+        end
+        return nil
+      end
+
+      local stub = find_map()
+      test.assert_not_nil(stub, 'expr keymap stub with replace_keycodes=true was not registered')
+      test.assert_eq(stub.expr, 0, 'loading stub must not have expr=true')
+
+      local keys = api.nvim_replace_termcodes(lhs, true, false, true)
+      api.nvim_feedkeys(keys, 'tx', false)
+
+      test.assert_true(setup_ran, 'setup() did not run on first keypress')
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], '|',
+        'replace_keycodes=true did not replace <bar> on first keypress')
+
+      local restored = find_map()
+      test.assert_not_nil(restored, 'real expr keymap was not restored')
+      test.assert_eq(restored.expr, 1, 'restored keymap lost expr=true')
+      test.assert_eq(restored.replace_keycodes, 1, 'restored keymap lost replace_keycodes=true')
+      test.assert_eq(restored.callback, expr_fn, 'restored keymap callback mismatch')
+
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+      api.nvim_feedkeys(keys, 'tx', false)
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], '|',
+        'restored mapping with replace_keycodes=true did not replace termcodes on second keypress')
+
+      pcall(vim.keymap.del, 'n', lhs)
+    end,
+  },
 })
 
 test.print_summary()

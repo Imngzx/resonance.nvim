@@ -16,11 +16,13 @@ local vim_keymap_set = vim.keymap.set
 local vim_log_levels = vim.log.levels
 local vim_cmd = vim.cmd
 local vim_defer_fn = vim.defer_fn
+local vim_tbl_keys = vim.tbl_keys
 local vim_o = vim.o
 local vbo = vim.bo
 local vwo = vim.wo
 
 local nvim_win_is_valid = api.nvim_win_is_valid
+local nvim_win_get_cursor = api.nvim_win_get_cursor
 local nvim_set_current_win = api.nvim_set_current_win
 local nvim_create_buf = api.nvim_create_buf
 local nvim_win_close = api.nvim_win_close
@@ -93,8 +95,27 @@ local function bind_keys(win_close_fn)
   map('resonate', function()
     -- Notify only when a check actually started. While one is in flight the
     -- key stays inert, so holding `r` cannot stack notifications.
-    if actions.check_updates_network() then
-      utils.notify('Resonating in background...', vim_log_levels.INFO)
+    -- On a plugin in Fetch Failed, retry just that plugin; on the Fetch Failed
+    -- section header, retry all failed plugins. Everywhere else, run a full check.
+    local only_names = nil
+    local name = st.plugin_at_cursor()
+    if name and st.state.fetch_errors and st.state.fetch_errors[name] then
+      only_names = { name }
+    elseif st.state.fetch_failed_header_line
+      and st.state.win and nvim_win_is_valid(st.state.win)
+      and nvim_win_get_cursor(st.state.win)[1] == st.state.fetch_failed_header_line
+    then
+      local failed = vim_tbl_keys(st.state.fetch_errors or {})
+      if #failed > 0 then only_names = failed end
+    end
+
+    if actions.check_updates_network(only_names) then
+      if only_names then
+        local target = #only_names == 1 and only_names[1] or (#only_names .. ' plugins')
+        utils.notify('Retrying fetch for ' .. target .. '...', vim_log_levels.INFO)
+      else
+        utils.notify('Resonating in background...', vim_log_levels.INFO)
+      end
     end
   end, 'Fetch Updates')
   map('update', function()

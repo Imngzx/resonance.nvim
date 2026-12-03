@@ -1584,6 +1584,109 @@ test.run_suite('resonance.behavior.ui', {
       utils.restore_pack(orig_pack)
     end,
   },
+
+  {
+    name = 'ui: r key retries single failed plugin, all failed on header, and full check elsewhere',
+    fn = function()
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            { path = '/tmp/ok-plug', rev = '1111111', rev_to = '1111111', spec = { name = 'ok-plug' } },
+            { path = '/tmp/fail-a', rev = '2222222', rev_to = '2222222', spec = { name = 'fail-a' } },
+            { path = '/tmp/fail-b', rev = '3333333', rev_to = '3333333', spec = { name = 'fail-b' } },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local fetched_cwds = {}
+      h.with_system(function(cmd, opts, cb)
+        if cmd[2] == 'fetch' and opts and opts.cwd then
+          fetched_cwds[#fetched_cwds + 1] = opts.cwd
+        end
+        cb(h.completed(0))
+      end, function()
+        local ui = require('resonance.ui')
+        local st = require('resonance.ui.state')
+        local render = require('resonance.ui.render')
+        local ui_cfg = require('resonance').config.ui
+
+        ui.open(ui_cfg)
+        st.state.info = {
+          total = 3,
+          loaded = 0,
+          plugins = {
+            name = { 'ok-plug', 'fail-a', 'fail-b' },
+            type = { 'opt', 'opt', 'opt' },
+            path = { '/tmp/ok-plug', '/tmp/fail-a', '/tmp/fail-b' },
+            loaded = { false, false, false },
+            disabled = { false, false, false },
+            trigger = { 'opt', 'opt', 'opt' },
+          },
+        }
+        st.state.fetch_errors = {
+          ['fail-a'] = 'fatal: auth failed',
+          ['fail-b'] = 'timed out',
+        }
+        render.render()
+
+        local function press_r()
+          local maps = api.nvim_buf_get_keymap(st.state.buf, 'n')
+          for i = 1, #maps do
+            if maps[i].lhs == 'r' and maps[i].callback then
+              maps[i].callback()
+              return
+            end
+          end
+          error('resonate keymap r not found')
+        end
+
+        -- 1. Cursor on a failed plugin retries only that plugin.
+        local fail_a_line = st.state.name_to_line['fail-a']
+        test.assert_not_nil(fail_a_line, 'fail-a row missing')
+        api.nvim_win_set_cursor(st.state.win, { fail_a_line, 0 })
+        fetched_cwds = {}
+        with_capture(press_r)
+        vim.wait(2000, function() return not st.state.checking end, 20)
+        test.assert_eq(#fetched_cwds, 1, 'expected single plugin retry')
+        test.assert_eq(fetched_cwds[1], '/tmp/fail-a')
+        test.assert_nil(st.state.fetch_errors['fail-a'])
+        test.assert_not_nil(st.state.fetch_errors['fail-b'], 'other failed plugin should remain failed')
+
+        -- 2. Cursor on Fetch Failed header retries all failed plugins (and not ok-plug).
+        st.state.fetch_errors['fail-a'] = 'fatal: auth failed'
+        render.render()
+        local header_line = st.state.fetch_failed_header_line
+        test.assert_not_nil(header_line, 'fetch_failed_header_line missing')
+        api.nvim_win_set_cursor(st.state.win, { header_line, 0 })
+        fetched_cwds = {}
+        with_capture(press_r)
+        vim.wait(2000, function() return not st.state.checking end, 20)
+        table.sort(fetched_cwds)
+        test.assert_eq(#fetched_cwds, 2, 'expected header retry to fetch both failed plugins')
+        test.assert_eq(fetched_cwds[1], '/tmp/fail-a')
+        test.assert_eq(fetched_cwds[2], '/tmp/fail-b')
+
+        -- 3. Cursor on an Up To Date plugin runs a full Resonate across all 3 plugins.
+        render.render()
+        local ok_line = st.state.name_to_line['ok-plug']
+        test.assert_not_nil(ok_line, 'ok-plug row missing')
+        api.nvim_win_set_cursor(st.state.win, { ok_line, 0 })
+        fetched_cwds = {}
+        with_capture(press_r)
+        vim.wait(2000, function() return not st.state.checking end, 20)
+        test.assert_eq(#fetched_cwds, 3, 'expected full Resonate across all 3 plugins')
+
+        if st.state.win and api.nvim_win_is_valid(st.state.win) then
+          api.nvim_win_close(st.state.win, true)
+        end
+      end)
+
+      utils.restore_pack(orig_pack)
+    end,
+  },
 })
 
 test.print_summary()

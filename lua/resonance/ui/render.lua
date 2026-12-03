@@ -142,6 +142,7 @@ local function reset_render_state()
   table_clear(line_parts)
   line_idx = 0
   cur_col = 0
+  st.state.fetch_failed_header_line = nil
   -- Clear the maps in place. Replacing them allocated two fresh tables on
   -- every render, and any holder of the old table kept a stale copy.
   table_clear(st.state.line_to_name)
@@ -492,6 +493,7 @@ local function build_content()
 
   if f_idx > 0 then
     nl()
+    st.state.fetch_failed_header_line = line_idx + 1
     add(string_format('  Fetch Failed (%d)', f_idx), 'DiagnosticError')
     nl()
     for i = 1, f_idx do
@@ -581,6 +583,7 @@ function M.clear()
   line_idx = 0
   cur_col = 0
   st.state.spinner_line_idx = nil
+  st.state.fetch_failed_header_line = nil
   table_clear(st.state.line_to_name)
   table_clear(st.state.name_to_line)
 end

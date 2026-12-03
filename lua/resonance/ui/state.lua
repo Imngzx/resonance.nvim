@@ -119,6 +119,7 @@ end
 ---@field updating boolean
 ---@field spinner_frame integer
 ---@field spinner_line_idx? integer
+---@field fetch_failed_header_line? integer
 ---@field pending_count integer
 ---@field fetch_done integer
 ---@field fetch_total integer
@@ -148,6 +149,7 @@ M.state = {
   updating = false,
   spinner_frame = 1,
   spinner_line_idx = nil,
+  fetch_failed_header_line = nil,
   pending_count = 0,
   fetch_done = 0,
   fetch_total = 0,
@@ -177,6 +179,7 @@ function M._reset()
   M.state.updating = false
   M.state.spinner_frame = 1
   M.state.spinner_line_idx = nil
+  M.state.fetch_failed_header_line = nil
   M.state.pending_count = 0
   M.state.fetch_done = 0
   M.state.fetch_total = 0

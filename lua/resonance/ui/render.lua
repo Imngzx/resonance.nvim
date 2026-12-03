@@ -22,6 +22,7 @@ local nvim_buf_clear_namespace = api.nvim_buf_clear_namespace
 local nvim_buf_set_extmark = api.nvim_buf_set_extmark
 local nvim_buf_line_count = api.nvim_buf_line_count
 local nvim_win_set_cursor = api.nvim_win_set_cursor
+local nvim_strwidth = api.nvim_strwidth
 local pcall = pcall
 
 M.render_scheduled = false
@@ -47,11 +48,16 @@ _spaces_cache = setmetatable({}, {
   end,
 })
 
--- Pre-computed type labels
+-- Pre-computed type labels and their display widths (icons are multi-byte UTF-8)
 local TYPE_LABELS = {
   start = '󰜎 start',
   opt = '󰢱 opt',
   core = '󰒇 core',
+}
+local TYPE_LABEL_WIDTHS = {
+  start = nvim_strwidth(TYPE_LABELS.start),
+  opt = nvim_strwidth(TYPE_LABELS.opt),
+  core = nvim_strwidth(TYPE_LABELS.core),
 }
 
 -- Static button definitions (key labels are resolved from state.keys on render)
@@ -68,6 +74,10 @@ local BUTTONS = {
   { 'open_dir', 'Dir', 'ResoBtnDirKey', 'ResoBtnDirText' },
   { 'close', 'Quit', 'ResoBtnQuitKey', 'ResoBtnQuitText' },
 }
+local BUTTON_TEXT_WIDTHS = {}
+for i = 1, #BUTTONS do
+  BUTTON_TEXT_WIDTHS[i] = nvim_strwidth(BUTTONS[i][2])
+end
 
 local function primary_key(val)
   if type(val) == 'string' then return val end
@@ -257,7 +267,7 @@ local function build_content()
     local k = primary_key(keys[btn[1]])
     if k then
       local t, hl_k, hl_t = btn[2], btn[3], btn[4]
-      local b_len = 7 + #k + #t
+      local b_len = 7 + nvim_strwidth(k) + BUTTON_TEXT_WIDTHS[i]
       if cur_w + b_len > st.state.win_width - 2 then
         nl(); nl(); add('  '); cur_w = 2
       end
@@ -353,8 +363,9 @@ local function build_content()
     -- may be nil. Falling back keeps one malformed entry from taking down
     -- the whole render.
     local type_text = type_label or (p_type and string_format('[%s]', p_type) or '[?]')
+    local type_width = type_label and TYPE_LABEL_WIDTHS[p_type] or nvim_strwidth(type_text)
     add(type_text, 'Comment')
-    add(_spaces_cache[math_max(0, 7 - #type_text)])
+    add(_spaces_cache[math_max(0, 7 - type_width)])
 
     local ms = info and info.load_times and info.load_times[p_name]
     if ms then

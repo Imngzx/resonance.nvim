@@ -1174,6 +1174,96 @@ test.run_suite('resonance.ui', {
       if not ok then error(err, 0) end
     end,
   },
+
+  {
+    name = 'render: TYPE_LABELS align load-time columns by display width',
+    fn = function()
+      local l = live()
+      local buf = vim.api.nvim_create_buf(false, true)
+      local st = l.state.state
+      st.buf = buf
+      st.win = nil
+      st.win_width = 100
+      st.view_mode = 'list'
+      st.info = {
+        total = 3,
+        loaded = 3,
+        pack_dir = '/tmp',
+        load_times = { ['plug-a'] = 1.23, ['plug-b'] = 4.56, ['plug-c'] = 7.89 },
+        plugins = {
+          name = { 'plug-a', 'plug-b', 'plug-c' },
+          type = { 'start', 'core', 'opt' },
+          path = { '/tmp/a', '/tmp/b', '/tmp/c' },
+          loaded = { true, true, true },
+          disabled = { false, false, false },
+          trigger = { 'start', 'core', 'opt' },
+        },
+      }
+
+      require('resonance.ui.render').render()
+      local rendered = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+
+      local cols = {}
+      local targets = { ['1.23 ms'] = 'start', ['4.56 ms'] = 'core', ['7.89 ms'] = 'opt' }
+      for i = 1, #rendered do
+        local line = rendered[i]
+        for marker, kind in pairs(targets) do
+          local pos = line:find(marker, 1, true)
+          if pos then
+            cols[kind] = vim.api.nvim_strwidth(line:sub(1, pos - 1))
+          end
+        end
+      end
+
+      test.assert_not_nil(cols.start, 'start row missing')
+      test.assert_not_nil(cols.core, 'core row missing')
+      test.assert_not_nil(cols.opt, 'opt row missing')
+      test.assert_eq(cols.core, cols.start, 'core load time misaligned with start')
+      test.assert_eq(cols.opt, cols.start, 'opt load time misaligned with start')
+
+      st.buf = nil
+      if vim.api.nvim_buf_is_valid(buf) then
+        vim.api.nvim_buf_delete(buf, { force = true })
+      end
+    end,
+  },
+
+  {
+    name = 'render: BUTTONS wrapping uses display width for multi-byte icons',
+    fn = function()
+      local l = live()
+      local buf = vim.api.nvim_create_buf(false, true)
+      local st = l.state.state
+      st.buf = buf
+      st.win = nil
+      -- Resonate (' [r] 󱑽 Resonate   ') = 18 display cells (21 bytes),
+      -- DAG (' [A] DAG   ') = 11 display cells.
+      -- Together with 2-space indent + 2-space right margin: 2 + 18 + 11 + 2 = 33.
+      -- With byte-length bug (21 + 11 + 2 + 2 = 36), width 33 wrapped DAG onto a new line.
+      st.win_width = 33
+      st.view_mode = 'list'
+      st.keys = { resonate = 'r', dag = 'A' }
+      st.info = {
+        total = 0,
+        loaded = 0,
+        pack_dir = '/tmp',
+        load_times = {},
+        plugins = { name = {}, type = {}, path = {}, loaded = {}, disabled = {}, trigger = {} },
+      }
+
+      require('resonance.ui.render').render()
+      local rendered = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      local btn_line = rendered[2] or ''
+      test.assert_true(btn_line:find('Resonate', 1, true) ~= nil, 'Resonate button missing on line 2')
+      test.assert_true(btn_line:find('DAG', 1, true) ~= nil,
+        'DAG button wrapped prematurely due to byte-length width: ' .. btn_line)
+
+      st.buf = nil
+      if vim.api.nvim_buf_is_valid(buf) then
+        vim.api.nvim_buf_delete(buf, { force = true })
+      end
+    end,
+  },
 })
 
 test.print_summary()

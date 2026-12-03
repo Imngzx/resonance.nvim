@@ -316,6 +316,8 @@ vim.api.nvim_create_autocmd('User', {
   value is then not imported.
 - A folder you import on its own (`plugins.core`) is skipped by the
   parent import (`plugins`), so its specs are not registered twice.
+- A spec with its URL as `[1]` is recognized by `://` or `git@host:path`;
+  write local paths as `src = ...`, or the file's return value is ignored.
 - `priority = 1000` registers a spec before the others in the same
   `import()` call (default 0) — put it on your colorscheme. It is stripped
   before `load()`. A non-number is reported and counts as 0.

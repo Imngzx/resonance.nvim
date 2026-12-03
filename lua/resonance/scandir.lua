@@ -6,13 +6,16 @@
 local M = {}
 
 local utils = require('resonance.utils')
-local is_plugin_list = require('resonance.loader.spec').is_plugin_list
 
 local uv = vim.uv
 local uv_fs_scandir = uv.fs_scandir
 local uv_fs_scandir_next = uv.fs_scandir_next
 local uv_fs_stat = uv.fs_stat
+local math_floor = math.floor
+local next = next
+local pairs = pairs
 local table_sort = table.sort
+local type = type
 local vim_log_levels = vim.log.levels
 
 -- Every folder passed to import(), keyed by its directory. A scan never
@@ -25,18 +28,40 @@ local function default_root()
   return vim.fn.stdpath('config') .. '/lua'
 end
 
--- A single spec: a URL as [1], an explicit src/url/plugin field, or the
--- plugin written as a table in [1] with the options beside it
--- ({ { 'url' }, lazy = false }). A list of specs is told apart by
--- is_plugin_list() first, the same check load() uses, so the two cannot
--- disagree about which shape is which.
+-- A single spec: a URL (scheme:// or SCP-style git@host:path) as [1], an
+-- explicit src/url/plugin field, or the plugin written as a table in [1]
+-- with the options beside it ({ { 'url' }, lazy = false }).
 local function is_spec(t)
   if type(t) ~= 'table' then return false end
   local first = t[1]
-  if type(first) == 'string' then return first:find('://', 1, true) ~= nil end
+  if type(first) == 'string' then
+    return first:find('://', 1, true) ~= nil
+      or first:match('^git@[^:]+:.+') ~= nil
+  end
   if type(first) == 'table' then return is_spec(first) end
   return type(t.src) == 'string' or type(t.url) == 'string'
     or t.plugin ~= nil
+end
+
+-- A list of specs has only positive-integer keys and at least one spec entry.
+-- Checking every integer key (instead of only [1]) lets conditional entries
+-- that evaluate to false, nil, or {} appear at [1] without dropping the rest
+-- of the file, while still keeping single specs with named fields
+-- ({ { 'url' }, lazy = false }) and arbitrary non-spec tables separate.
+local function spec_list_len(t)
+  if type(t) ~= 'table' then return nil end
+  local max_idx = 0
+  local has_spec = false
+  for k, v in pairs(t) do
+    if type(k) ~= 'number' or k < 1 or math_floor(k) ~= k then
+      return nil
+    end
+    if k > max_idx then max_idx = k end
+    if not has_spec and is_spec(v) then
+      has_spec = true
+    end
+  end
+  return has_spec and max_idx or nil
 end
 
 local function report(name, err, on_error)
@@ -142,10 +167,14 @@ function M.import(mod, opts)
     if ok == nil then ok, ret = pcall(require, name) end
     if not ok then
       report(name, ret, on_error)
-    elseif is_plugin_list(ret) then
-      if is_spec(ret[1]) then
-        for j = 1, #ret do
-          add(name, ret[j])
+      return
+    end
+    local list_len = spec_list_len(ret)
+    if list_len then
+      for j = 1, list_len do
+        local item = ret[j]
+        if item and not (type(item) == 'table' and next(item) == nil) then
+          add(name, item)
         end
       end
     elseif is_spec(ret) then

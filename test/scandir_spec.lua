@@ -240,4 +240,37 @@ test.run_suite('resonance.import', {
       test.assert_contains(notices[1], 'cannot scan')
     end,
   },
+
+  {
+    name = 'import: conditional false, nil, and empty entries in a list do not drop later specs',
+    fn = function()
+      local errors = {}
+      local loaded = import(modname(), {
+        ['MOD/a.lua'] = "return { false, { src = 'https://x.invalid/a', name = 'a' } }",
+        ['MOD/b.lua'] = "return { nil, { src = 'https://x.invalid/b', name = 'b' } }",
+        ['MOD/c.lua'] = "return { {}, { src = 'https://x.invalid/c', name = 'c' } }",
+        ['MOD/d.lua'] = "return { false, nil, {}, { 'https://x.invalid/d1', name = 'd1' }, false, { 'https://x.invalid/d2', name = 'd2' } }",
+        ['MOD/e.lua'] = "return { false, { foo = 1 }, {} }",
+      }, { on_error = function(name, err) errors[#errors + 1] = name .. ':' .. tostring(err) end })
+      test.assert_eq(names(loaded), 'a,b,c,d1,d2')
+      test.assert_eq(#errors, 0, table.concat(errors, '; '))
+    end,
+  },
+
+  {
+    name = 'import: SCP-style git@ URLs in [1] are recognized as specs',
+    fn = function()
+      local errors = {}
+      local loaded = import(modname(), {
+        ['MOD/a.lua'] = "return { 'git@github.com:user/repo.git', name = 'a' }",
+        ['MOD/b.lua'] = "return { { 'git@gitlab.com:group/sub/plugin.git' }, name = 'b', lazy = true }",
+        ['MOD/c.lua'] = "return { 'git@no-path:', name = 'bad1' }",
+        ['MOD/d.lua'] = "return { 'git@:no-host', name = 'bad2' }",
+      }, { on_error = function(name, err) errors[#errors + 1] = name .. ':' .. tostring(err) end })
+      test.assert_eq(names(loaded), 'a,b')
+      test.assert_eq(loaded[1][1], 'git@github.com:user/repo.git')
+      test.assert_eq(loaded[2].lazy, true)
+      test.assert_eq(#errors, 0, table.concat(errors, '; '))
+    end,
+  },
 })

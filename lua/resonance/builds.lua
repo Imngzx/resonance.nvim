@@ -72,18 +72,15 @@ local builds = {}
 -- The callbacks waiting for a build to settle, keyed by plugin name.
 local waiters = {}
 
--- The cross-session lock files, keyed by plugin name.
+-- The cross-session locks this session holds, keyed by plugin name.
 --
--- A lock holds the PID of the build's child process. The PID is checked
--- for liveness before the lock is trusted: a Neovim that was killed leaves
--- the lock behind, and a lock that is trusted forever would skip the
--- build for good.
+-- On disk, each lock file holds the PID of the build's process (initially this
+-- Neovim, then the child process once spawned). The PID is checked for liveness
+-- before a lock is trusted: a Neovim that was killed leaves the lock behind,
+-- and a lock that is trusted forever would skip the build for good.
 --
--- The PID is `false` while the build has started but the child process
--- does not exist yet. A lock in that state is still held.
-local locks = {}
-
--- The locks this session holds, whether or not they have a PID yet.
+-- `held_locks` tracks the locks owned by this session, whether or not the
+-- child process exists yet.
 local held_locks = {}
 
 -- The directory the lock files live in.
@@ -527,14 +524,11 @@ function M.acquire_lock(name, pid)
     if out then
       fs_write(out, tostring(pid), 0)
       fs_close(out)
-      locks[name] = pid
       held_locks[name] = true
       return true
     end
-    local live, locked_pid = lock_is_live(path)
-    if live then
+    if lock_is_live(path) then
       -- Another session is building this plugin right now.
-      locks[name] = locked_pid or false
       return false
     end
     -- The process that held the lock is gone. Its orphaned build finished
@@ -547,7 +541,6 @@ end
 --- Release the build lock for a plugin.
 ---@param name string
 function M.release_lock(name)
-  locks[name] = nil
   held_locks[name] = nil
   pcall(fs_unlink, lock_path(name))
 end
@@ -570,7 +563,6 @@ function M.update_lock_pid(name, pid)
   if not fd then return false end
   fs_write(fd, tostring(pid), 0)
   fs_close(fd)
-  locks[name] = pid
   return true
 end
 
@@ -627,12 +619,11 @@ end
 ---
 --- For testing.
 function M._reset()
-  for name, b in pairs(builds) do
+  for _, b in pairs(builds) do
     if b.hard_timeout then close_timer(b.hard_timeout) end
   end
   builds = {}
   waiters = {}
-  locks = {}
   held_locks = {}
 end
 

@@ -8,6 +8,7 @@ local del_augroup_by_id = api.nvim_del_augroup_by_id
 local create_user_command = api.nvim_create_user_command
 local del_user_command = api.nvim_del_user_command
 local nvim_cmd = api.nvim_cmd
+local nvim_eval = api.nvim_eval
 local set_keymap = vim.keymap.set
 local del_keymap = vim.keymap.del
 local replace_termcodes = api.nvim_replace_termcodes
@@ -367,6 +368,15 @@ function M.register_keys(config, load_now, name)
         restore_opts = vim.tbl_extend('force', {}, restore_opts, { buf = target_buf })
       end
       local is_buffer = type(target_buf) == 'number'
+      local is_expr = opts.expr == true
+      if is_expr then
+        -- An <expr> stub runs under Neovim's textlock, where loading a plugin
+        -- (:packadd, setup(), buffer/window changes) fails with E523/E565.
+        -- Strip expr from the loading stub while keeping restore_opts.expr so
+        -- the real mapping is restored as an <expr> mapping after load.
+        opts = vim.tbl_extend('force', {}, opts)
+        opts.expr = nil
+      end
 
       -- Put the real mapping back in place, and drop the loading stub.
       --
@@ -438,7 +448,29 @@ function M.register_keys(config, load_now, name)
         end
 
         if rhs then
-          if type(rhs) == 'function' then
+          local feed_mode = (opts.remap == true or opts.noremap == false) and 'm' or 'n'
+          if is_expr then
+            local evaluated
+            if type(rhs) == 'function' then
+              evaluated = rhs()
+            elseif type(rhs) == 'string' then
+              local eval_ok, res = pcall(nvim_eval, rhs)
+              if eval_ok then
+                evaluated = res
+              else
+                utils.notify('Keymap expression failed: ' .. tostring(res), vim_log_levels.ERROR)
+              end
+            end
+            if type(evaluated) == 'string' or type(evaluated) == 'number' then
+              local expr_str = tostring(evaluated)
+              if expr_str ~= '' then
+                local term_key = opts.replace_keycodes ~= false
+                  and replace_termcodes(expr_str, true, false, true)
+                  or expr_str
+                feedkeys(term_key, feed_mode, false)
+              end
+            end
+          elseif type(rhs) == 'function' then
             rhs()
           elseif type(rhs) == 'string' then
             local term_key = replace_termcodes(rhs, true, false, true)
@@ -446,7 +478,6 @@ function M.register_keys(config, load_now, name)
             -- for remapping. vim.keymap.set defaults to noremap, and
             -- { remap = true } is its inverse, so the feed mode follows
             -- the same rule: 'n' for noremap, 'm' for remap.
-            local feed_mode = (opts.remap == true or opts.noremap == false) and 'm' or 'n'
             feedkeys(term_key, feed_mode, false)
           end
           if config.restore_keys ~= false then set_keymap(mode, lhs, rhs, restore_opts) end

@@ -787,6 +787,120 @@ test.run_suite('resonance.behavior.triggers', {
       pcall(vim.keymap.del, 'n', lhs)
     end,
   },
+
+  {
+    name = 'triggers: expr=true keymap with function rhs loads outside textlock and evaluates on first press',
+    fn = function()
+      test.stub_pack()
+      local buf = api.nvim_create_buf(false, true)
+      api.nvim_set_current_buf(buf)
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+
+      local lhs = '<leader>Ef'
+      pcall(vim.keymap.del, 'n', lhs)
+
+      local setup_ran = false
+      local expr_fn = function() return 'ihello<Esc>' end
+      _G.resonance.load({
+        src = 'https://github.com/test/expr-fn-key',
+        keys = { { 'n', lhs, expr_fn, { expr = true } } },
+        setup = function()
+          -- Buffer mutation is forbidden under textlock (E565); succeeding here
+          -- proves the loading stub does not run inside an <expr> context.
+          api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+          setup_ran = true
+        end,
+      })
+
+      local function find_map()
+        local maps = api.nvim_get_keymap('n')
+        for i = 1, #maps do
+          if maps[i].lhs == leader_lhs('Ef') then return maps[i] end
+        end
+        return nil
+      end
+
+      local stub = find_map()
+      test.assert_not_nil(stub, 'expr function keymap stub was not registered')
+      test.assert_eq(stub.expr, 0, 'loading stub must not have expr=true')
+
+      local keys = api.nvim_replace_termcodes(lhs, true, false, true)
+      api.nvim_feedkeys(keys, 'tx', false)
+
+      test.assert_true(setup_ran, 'setup() did not run on first keypress')
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], 'hello',
+        'function expr rhs did not execute on first keypress')
+
+      local restored = find_map()
+      test.assert_not_nil(restored, 'real expr keymap was not restored')
+      test.assert_eq(restored.expr, 1, 'restored keymap lost expr=true')
+      test.assert_eq(restored.callback, expr_fn, 'restored keymap callback mismatch')
+
+      -- Second press uses the restored <expr> mapping directly.
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+      api.nvim_feedkeys(keys, 'tx', false)
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], 'hello',
+        'restored function expr mapping did not work on second keypress')
+
+      pcall(vim.keymap.del, 'n', lhs)
+    end,
+  },
+
+  {
+    name = 'triggers: expr=true keymap with string rhs loads outside textlock and evaluates on first press',
+    fn = function()
+      test.stub_pack()
+      local buf = api.nvim_create_buf(false, true)
+      api.nvim_set_current_buf(buf)
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+
+      local lhs = '<leader>Es'
+      pcall(vim.keymap.del, 'n', lhs)
+
+      local setup_ran = false
+      local expr_str = "'iworld<Esc>'"
+      _G.resonance.load({
+        src = 'https://github.com/test/expr-str-key',
+        keys = { { 'n', lhs, expr_str, { expr = true } } },
+        setup = function()
+          api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+          setup_ran = true
+        end,
+      })
+
+      local function find_map()
+        local maps = api.nvim_get_keymap('n')
+        for i = 1, #maps do
+          if maps[i].lhs == leader_lhs('Es') then return maps[i] end
+        end
+        return nil
+      end
+
+      local stub = find_map()
+      test.assert_not_nil(stub, 'expr string keymap stub was not registered')
+      test.assert_eq(stub.expr, 0, 'loading stub must not have expr=true')
+
+      local keys = api.nvim_replace_termcodes(lhs, true, false, true)
+      api.nvim_feedkeys(keys, 'tx', false)
+
+      test.assert_true(setup_ran, 'setup() did not run on first keypress')
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], 'world',
+        'string expr rhs was not evaluated on first keypress')
+
+      local restored = find_map()
+      test.assert_not_nil(restored, 'real expr string keymap was not restored')
+      test.assert_eq(restored.expr, 1, 'restored string keymap lost expr=true')
+      test.assert_eq(restored.rhs, expr_str, 'restored string keymap rhs mismatch')
+
+      -- Second press uses the restored <expr> mapping directly.
+      api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+      api.nvim_feedkeys(keys, 'tx', false)
+      test.assert_eq(api.nvim_buf_get_lines(buf, 0, 1, false)[1], 'world',
+        'restored string expr mapping did not work on second keypress')
+
+      pcall(vim.keymap.del, 'n', lhs)
+    end,
+  },
 })
 
 test.print_summary()

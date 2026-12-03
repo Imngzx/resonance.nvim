@@ -137,8 +137,6 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
    - Groups in the snapshot already saw the event and are never fired
      again. Autocmds without a group are never replayed. Recursion is
      capped by `MAX_REPLAY_DEPTH = 2`.
-   - `dag._get_event_chain_internal` is not part of this. It is an older
-     chain helper that only the tests still call.
 
 ## Flow 3: event tracking and replay
 

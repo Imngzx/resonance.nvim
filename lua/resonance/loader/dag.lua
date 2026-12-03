@@ -26,46 +26,6 @@ local function autocmds_for(event)
   return exact
 end
 
-local function get_event_chain(event, buf, data)
-  local chain = {}
-  local current = canonical_event(event)
-  local visited = {}
-
-  -- Groups that already ran for the originating event. They have seen the
-  -- event, so replaying them would duplicate their work.
-  local origin_exclude = {}
-  local origin_autocmds = autocmds_for(current)
-  for a = 1, #origin_autocmds do
-    local group_name = origin_autocmds[a].group_name
-    if group_name then origin_exclude[group_name] = true end
-  end
-
-  while current and not visited[current] do
-    visited[current] = true
-    -- Query without a buffer filter: global autocmds are excluded by the
-    -- `buf` option, and most plugin triggers are global.
-    local autocmds = autocmds_for(current)
-    if #autocmds > 0 then
-      chain[#chain + 1] = {
-        event = current,
-        buf = buf,
-        exclude = current == event and origin_exclude or {},
-        data = data,
-      }
-    end
-
-    if current == 'BufReadPre' then
-      current = 'BufReadPost'
-    elseif current == 'BufNewFile' then
-      current = 'BufReadPost'
-    else
-      break
-    end
-  end
-
-  return chain
-end
-
 ---@return table<string, {name:string, deps:string[], trigger:string, loaded:boolean, disabled:boolean}>, table<string, string[]>
 function M.get_dag_data(specs, plugin_state, scanner_info, disabled_plugins)
 
@@ -202,11 +162,6 @@ function M.get_replay_info(specs, plugin_triggers)
     end
   end
   return info
-end
-
--- Internal helper to get event chain
-function M._get_event_chain_internal(event, buf, data)
-  return get_event_chain(event, buf, data)
 end
 
 return M

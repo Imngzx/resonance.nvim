@@ -309,9 +309,6 @@ marked as it is fired, so calling it twice is safe.
 `init.lua` calls this for every open file right after VeryLazy. It is also
 public: `require('resonance').replay_for_buffer(buf)`.
 
-> `loader/dag.lua` has an older helper, `_get_event_chain_internal`. It is
-> **not** part of either replay. Only the tests call it today.
-
 ---
 
 ## 8. Story 5: builds

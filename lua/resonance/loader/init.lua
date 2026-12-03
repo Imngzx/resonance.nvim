@@ -525,8 +525,4 @@ function M.get_replay_info()
   return get_dag().get_replay_info(M.specs, M.plugin_triggers)
 end
 
-function M._get_event_chain_internal(event, buf, data)
-  return get_dag()._get_event_chain_internal(event, buf, data)
-end
-
 return M

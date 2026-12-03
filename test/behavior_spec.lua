@@ -11,7 +11,6 @@
 local SUITES = {
   'test/behavior_arch_spec.lua',
   'test/behavior_build_spec.lua',
-  'test/behavior_chain_spec.lua',
   'test/behavior_replay_spec.lua',
   'test/behavior_verylazy_spec.lua',
   'test/behavior_specs_spec.lua',

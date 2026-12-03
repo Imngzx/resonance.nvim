@@ -66,6 +66,30 @@ function M.parse_config(config)
   end
   config.setup = config.setup or config.config
 
+  -- cond field: boolean or function() -> boolean (lazy.nvim parity).
+  -- Evaluated before lazy validation so a disabled spec (e.g. lazy=false
+  -- alongside an event/cmd/ft) is skipped rather than raising and aborting
+  -- load(). Triggerless disabled specs still get their default event set so
+  -- record_disabled() can display the trigger in the panel.
+  if config.cond ~= nil then
+    local ok
+    if type(config.cond) == 'function' then
+      ok = config.cond()
+    else
+      ok = config.cond
+    end
+    if not ok then
+      if not (config.event or config.cmd or config.keys or config.ft) then
+        if config.lazy == true then
+          config.event = { { event = 'User', pattern = 'VeryLazy', user = true } }
+        else
+          config.event = 'VimEnter'
+        end
+      end
+      return nil, 'disabled', config
+    end
+  end
+
   -- lazy field: false = eager (VimEnter), true = VeryLazy default
   if config.lazy ~= nil then
     if config.lazy == false then
@@ -104,17 +128,6 @@ function M.parse_config(config)
     -- plugin, just pinned. So a triggerless spec loads eagerly on
     -- VimEnter, the same as lazy = false.
     config.event = 'VimEnter'
-  end
-
-  -- cond field: boolean or function() -> boolean (lazy.nvim parity)
-  if config.cond ~= nil then
-    local ok
-    if type(config.cond) == 'function' then
-      ok = config.cond()
-    else
-      ok = config.cond
-    end
-    if not ok then return nil, 'disabled', config end
   end
 
   -- Normalize keys: convert shorthand strings to full key spec tables

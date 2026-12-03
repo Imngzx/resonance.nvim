@@ -242,9 +242,25 @@ test.run_suite('resonance.loader.spec', {
   {
     name = 'parse_config: cond=false with lazy=false skips lazy validation',
     fn = function()
-      local config = {src = 'test/repo', lazy = false, cond = false}
-      local result = spec.parse_config(config)
+      local config = {src = 'test/repo', lazy = false, event = 'VeryLazy', cond = false}
+      local result, reason, rejected = spec.parse_config(config)
       test.assert_nil(result)
+      test.assert_eq(reason, 'disabled')
+      test.assert_not_nil(rejected)
+      test.assert_eq(utils.parse_trigger(rejected), '󱐋 User(VeryLazy)')
+    end,
+  },
+
+  {
+    name = 'parse_config: cond=false preserves default trigger display for triggerless lazy specs',
+    fn = function()
+      local _, reason_eager, rejected_eager = spec.parse_config({src = 'test/repo', lazy = false, cond = false})
+      test.assert_eq(reason_eager, 'disabled')
+      test.assert_eq(utils.parse_trigger(rejected_eager), '󱐋 VimEnter')
+
+      local _, reason_lazy, rejected_lazy = spec.parse_config({src = 'test/repo', lazy = true, cond = false})
+      test.assert_eq(reason_lazy, 'disabled')
+      test.assert_eq(utils.parse_trigger(rejected_lazy), '󱐋 User(VeryLazy)')
     end,
   },
 

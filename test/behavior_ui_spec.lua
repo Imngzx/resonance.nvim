@@ -1469,6 +1469,121 @@ test.run_suite('resonance.behavior.ui', {
       api.nvim_win_close(win, true)
     end,
   },
+
+  {
+    name = 'actions: check_updates_network bounds git log concurrency with check_semaphore',
+    fn = function()
+      local l = live()
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+
+      local names, paths, types, loadeds, disableds, triggers, packs = {}, {}, {}, {}, {}, {}, {}
+      for i = 1, 5 do
+        local n = 'log-plug-' .. i
+        local p = '/tmp/' .. n
+        names[i], paths[i], types[i], loadeds[i], disableds[i], triggers[i] = n, p, 'opt', false, false, 'opt'
+        packs[i] = { path = p, rev = '1111111', rev_to = '2222222', spec = { name = n } }
+      end
+
+      rawset(vim, 'pack', { get = function() return packs end })
+      utils.reset_pack_cache()
+
+      local in_flight_logs = 0
+      local peak_logs = 0
+      local total_logs = 0
+
+      h.with_system(function(cmd, _, cb)
+        if cmd[2] == 'log' then
+          in_flight_logs = in_flight_logs + 1
+          total_logs = total_logs + 1
+          if in_flight_logs > peak_logs then peak_logs = in_flight_logs end
+          vim.defer_fn(function()
+            in_flight_logs = in_flight_logs - 1
+            cb(h.completed(0, '2222222 feat: update\n'))
+          end, 30)
+          return
+        end
+        cb(h.completed(0))
+      end, function(live_mods)
+        live_mods.actions.configure({ concurrency = 2 })
+        l.state.state.info = {
+          total = 5,
+          loaded = 0,
+          plugins = {
+            name = names,
+            type = types,
+            path = paths,
+            loaded = loadeds,
+            disabled = disableds,
+            trigger = triggers,
+          },
+        }
+        l.state.state.checking = false
+
+        live_mods.actions.check_updates_network()
+        local finished = vim.wait(3000, function() return not l.state.state.checking end, 20)
+
+        test.assert_true(finished, 'check_updates_network did not finish')
+        test.assert_eq(total_logs, 5, 'expected 5 git log calls')
+        test.assert_true(peak_logs <= 2,
+          'git log concurrency exceeded semaphore limit 2: peak=' .. tostring(peak_logs))
+        for i = 1, 5 do
+          test.assert_not_nil(l.state.state.updates['log-plug-' .. i])
+        end
+      end)
+
+      utils.restore_pack(orig_pack)
+    end,
+  },
+
+  {
+    name = 'actions: synchronous vim.system error during git log still finishes check',
+    fn = function()
+      local l = live()
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            { path = '/tmp/err-log', rev = 'aaaaaaa', rev_to = 'bbbbbbb', spec = { name = 'err-log' } },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      h.with_system(function(cmd, _, cb)
+        if cmd[2] == 'log' then
+          error('EMFILE: too many open files')
+        end
+        cb(h.completed(0))
+      end, function(live_mods)
+        l.state.state.info = {
+          total = 1,
+          loaded = 0,
+          plugins = {
+            name = { 'err-log' },
+            type = { 'opt' },
+            path = { '/tmp/err-log' },
+            loaded = { false },
+            disabled = { false },
+            trigger = { 'opt' },
+          },
+        }
+        l.state.state.checking = false
+
+        live_mods.actions.check_updates_network()
+        local finished = vim.wait(2000, function() return not l.state.state.checking end, 20)
+
+        test.assert_true(finished, 'check_updates_network remained stuck after git log error')
+        test.assert_false(l.state.state.checking)
+        test.assert_not_nil(l.state.state.updates['err-log'], 'fallback update entry missing')
+        test.assert_eq(l.state.state.updates['err-log'][1], 'aaaaaaa -> bbbbbbb')
+      end)
+
+      utils.restore_pack(orig_pack)
+    end,
+  },
 })
 
 test.print_summary()

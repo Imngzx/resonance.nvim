@@ -255,47 +255,63 @@ function M.check_updates_network(only_names)
               return
             end
 
-            local pending_logs = 0
-            local logs_completed = 0
-
+            local log_targets = {}
             for p = 1, #packs do
               local pk = packs[p]
               local p_name = pk.spec and pk.spec.name
               if p_name and (not target_set or target_set[p_name]) and not st.state.fetch_errors[p_name] then
                 if pk.rev and pk.rev_to and pk.rev ~= pk.rev_to then
-                  pending_logs = pending_logs + 1
-                  -- The spinner shows how many updates are waiting.
-                  st.state.pending_count = st.state.pending_count + 1
-
-                  -- Local git log is fast enough for standard callbacks
-                  system({ 'git', 'log', '--oneline', pk.rev .. '..' .. pk.rev_to },
-                    { cwd = pk.path, text = true, env = git_env, clear_env = true }, function(out)
-                      local lines = {}
-                      if out.code == 0 and out.stdout then
-                        for line in out.stdout:gmatch('[^\r\n]+') do lines[#lines + 1] = line end
-                      end
-                      -- The revisions differ, so this is an update even when
-                      -- `rev..rev_to` lists no commit -- a downgrade, a pin, a
-                      -- force-pushed branch -- or the log failed. It used to be
-                      -- left out: counted in the spinner, missing from the list,
-                      -- and skipped by U.
-                      if #lines == 0 then
-                        lines[1] = string_format('%s -> %s', pk.rev:sub(1, 7), pk.rev_to:sub(1, 7))
-                      end
-                      st.state.updates[p_name] = lines
-                      schedule(function() render_mod.schedule_render() end)
-
-                      logs_completed = logs_completed + 1
-                      if logs_completed >= pending_logs then
-                        schedule(finish_check)
-                      end
-                    end)
+                  log_targets[#log_targets + 1] = { name = p_name, pk = pk }
                 end
               end
             end
 
+            local pending_logs = #log_targets
             if pending_logs == 0 then
               finish_check()
+              return
+            end
+
+            -- The spinner shows how many updates are waiting.
+            st.state.pending_count = st.state.pending_count + pending_logs
+
+            local logs_completed = 0
+            for t = 1, pending_logs do
+              local item = log_targets[t]
+              local p_name = item.name
+              local pk = item.pk
+              -- Reuse check_semaphore so a large batch of pending updates does
+              -- not spawn unbounded git log processes in a single tick.
+              local log_run = async.run('resonance_log:' .. p_name, function()
+                check_semaphore:with(function()
+                  local ok_sys, out = pcall(system_async,
+                    { 'git', 'log', '--oneline', pk.rev .. '..' .. pk.rev_to },
+                    { cwd = pk.path, text = true, timeout = M.FETCH_TIMEOUT_MS, env = git_env, clear_env = true })
+                  local lines = {}
+                  if ok_sys and out and out.code == 0 and out.stdout then
+                    for line in out.stdout:gmatch('[^\r\n]+') do lines[#lines + 1] = line end
+                  end
+                  -- The revisions differ, so this is an update even when
+                  -- `rev..rev_to` lists no commit -- a downgrade, a pin, a
+                  -- force-pushed branch -- or the log failed. It used to be
+                  -- left out: counted in the spinner, missing from the list,
+                  -- and skipped by U.
+                  if #lines == 0 then
+                    lines[1] = string_format('%s -> %s', pk.rev:sub(1, 7), pk.rev_to:sub(1, 7))
+                  end
+                  st.state.updates[p_name] = lines
+                  schedule(render_mod.schedule_render)
+                  ---@diagnostic disable-next-line: return-type-mismatch
+                  return true
+                end)
+              end)
+
+              log_run:on_complete(function()
+                logs_completed = logs_completed + 1
+                if logs_completed >= pending_logs then
+                  schedule(finish_check)
+                end
+              end)
             end
           end)
         end

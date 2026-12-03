@@ -48,7 +48,7 @@ untracked file (for example via `.git/info/exclude`) and do not commit it.
    rehydration. Bare `vim.pack` breaks the fallback path and the
    `vim.pack = nil` tests.
 2. **Query offline by default.** `pack.get(nil, { info = false, offline = true })`.
-   `info = true` is slow (~420 ms at 49 plugins) and blocks the main thread.
+   `info = true` is slow (~520 ms at 49 plugins) and blocks the main thread.
 3. **Never trust `:packadd`.** It returns success for a plugin that was
    never installed. Verify the directory exists on disk first, and check the
    error from `pack.add` — `vim.pack.add` *raises* on failure.
@@ -211,8 +211,11 @@ RESONANCE_BENCH_CONCURRENCY=5 test/bench_resonate.sh    # compare a setting
 ```
 
 Knobs: `RESONANCE_BENCH_PLUGINS`, `_LATENCY_MS`, `_RUNS`, `_CONCURRENCY`.
-Reference (2026-11-19, 8 threads): concurrency 16 → ~2.5 s total
-(fetch ~2.1 s, `pack.get` ~0.4 s); concurrency 5 → ~5.7 s.
+Reference (2026-12-03, Linux 7.3.6-1-cachyos-bore-lto, Intel Core i7-7700HQ
+4c/8t, 15 GiB RAM, Neovim 0.13.0-dev-2236+g5c93b989db): concurrency 16 →
+~2.7 s total (fetch ~2.1 s, `pack.get` ~0.5 s, `git log` ~0.1 s);
+concurrency 5 → ~5.8 s total (fetch ~5.2 s, `pack.get` ~0.5 s, `git log`
+~0.1 s).
 A change to the Resonate path must not raise the total or the `pack.get`
 time.
 

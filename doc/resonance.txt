@@ -881,14 +881,16 @@ back on the next read):
 ==============================================================================
 9. Performance                                     *resonance-performance*
 
-Measured 2026-11-19 (Neovim 0.13.0-dev, 49 plugins, Linux, 8 threads):
-- Startup overhead: ~3 ms (`setup()` with no specs, vs a bare `-u NONE`
+Measured 2026-12-03 (Neovim 0.13.0-dev-2236+g5c93b989db, 49 plugins,
+Linux 7.3.6-1-cachyos-bore-lto, Intel Core i7-7700HQ 4c/8t, 15 GiB RAM):
+- Startup overhead: ~2.3 ms (`setup()` with no specs, vs a bare `-u NONE`
   start); most of it is requiring the loader
-- UI open: ~7 ms (fast path; branches/tags only for an expanded row)
-- scanner.get_info(): ~0.5 ms (offline, info=false)
-- scanner.get_info({info=true}): ~450 ms, blocking (git for every plugin)
+- UI open: ~8.8 ms (fast path; branches/tags only for an expanded row)
+- scanner.get_info(): ~0.6 ms warm / ~4.5 ms cold (offline, info=false)
+- scanner.get_info({info=true}): ~520 ms, blocking (git for every plugin)
 - `r` (Resonate): ~0.5 s per `git fetch` round trip to GitHub, with
-  `resonate.concurrency` fetches at once
+  `resonate.concurrency` fetches at once (~2.7 s total at concurrency 16,
+  ~5.8 s at concurrency 5 for 49 plugins at 500 ms simulated latency)
 
 Numbers like these go stale; the commands that produce them are in
 AGENTS.md, section 4 ("Benchmark").

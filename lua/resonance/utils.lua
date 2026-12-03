@@ -186,6 +186,10 @@ end
 function M.git_env()
   local env = vim.fn.environ()
   env.GIT_DIR, env.GIT_WORK_TREE, env.GIT_INDEX_FILE = nil, nil, nil
+  -- Prevent git from prompting on /dev/tty for HTTPS credentials during
+  -- background fetches, which would hang until FETCH_TIMEOUT_MS and garble
+  -- the terminal UI.
+  env.GIT_TERMINAL_PROMPT = '0'
   return env
 end
 

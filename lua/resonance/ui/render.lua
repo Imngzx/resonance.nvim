@@ -569,6 +569,7 @@ function M.clear()
   table_clear(line_parts)
   line_idx = 0
   cur_col = 0
+  st.state.spinner_line_idx = nil
   table_clear(st.state.line_to_name)
   table_clear(st.state.name_to_line)
 end
@@ -578,7 +579,7 @@ function M.update_spinner()
   local buf = st.state.buf
   local row = st.state.spinner_line_idx
   if not buf or not nvim_buf_is_valid(buf) then return end
-  if not row then return end
+  if not row or row >= nvim_buf_line_count(buf) then return end
 
   local p_idx = st.state.pending_count or 0
 

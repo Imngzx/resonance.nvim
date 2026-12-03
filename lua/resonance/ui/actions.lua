@@ -71,6 +71,19 @@ local function stop_spinner()
   spinner_timer = nil
 end
 
+--- Stop the spinner timer without cancelling an in-flight check.
+--- Called when the panel closes so the 10 Hz timer does not keep firing
+--- while there is no window to draw into.
+function M.stop_spinner()
+  stop_spinner()
+end
+
+--- Whether the spinner timer is currently active.
+---@return boolean
+function M.is_spinner_running()
+  return spinner_timer ~= nil and not spinner_timer:is_closing()
+end
+
 local function finish_check()
   st.state.checking = false
   st.state.fetch_done = 0
@@ -89,6 +102,13 @@ local function start_spinner()
       render_mod.update_spinner() -- Use targeted redraw
     end)
   end)
+end
+
+--- Restart the spinner timer when reopening the panel mid-check.
+function M.resume_spinner()
+  if st.state.checking and not M.is_spinner_running() then
+    start_spinner()
+  end
 end
 
 -- Check for updates over the network.

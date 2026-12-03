@@ -1312,6 +1312,163 @@ test.run_suite('resonance.behavior.ui', {
       end
     end,
   },
+
+  {
+    name = 'ui: closing panel mid-check stops spinner timer and reopening preserves in-flight state',
+    fn = function()
+      local l = live()
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            { path = '/tmp/p1', rev = '1111111', rev_to = '1111111', spec = { name = 'plug-fail' } },
+            { path = '/tmp/p2', rev = '2222222', rev_to = '2222222', spec = { name = 'plug-slow' } },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local slow_cb = nil
+      h.with_system(function(_, opts, cb)
+        if opts and opts.cwd == '/tmp/p1' then
+          cb(h.completed(128, '', 'fatal: auth failed'))
+          return
+        end
+        if opts and opts.cwd == '/tmp/p2' then
+          slow_cb = cb
+          return
+        end
+        cb(h.completed(0))
+      end, function(live_mods)
+        local ui = require('resonance.ui')
+        local st = require('resonance.ui.state')
+        local render = require('resonance.ui.render')
+        local ui_cfg = require('resonance').config.ui
+
+        ui.open(ui_cfg)
+        st.state.info = {
+          total = 2,
+          loaded = 0,
+          plugins = {
+            name = { 'plug-fail', 'plug-slow' },
+            type = { 'opt', 'opt' },
+            path = { '/tmp/p1', '/tmp/p2' },
+            loaded = { false, false },
+            disabled = { false, false },
+            trigger = { 'opt', 'opt' },
+          },
+        }
+        render.render()
+
+        live_mods.actions.check_updates_network()
+        vim.wait(1000, function() return slow_cb ~= nil and st.state.fetch_done == 1 end, 10)
+
+        test.assert_true(st.state.checking, 'check should still be in flight')
+        test.assert_true(live_mods.actions.is_spinner_running(), 'spinner should be running while open')
+        test.assert_not_nil(st.state.fetch_errors['plug-fail'], 'first plugin error should be recorded')
+
+        -- Close the panel while the second fetch is still in flight.
+        api.nvim_win_close(st.state.win, true)
+        vim.wait(100)
+        test.assert_false(live_mods.actions.is_spinner_running(),
+          'spinner timer kept firing after panel closed')
+
+        -- Reopen the panel mid-check: in-flight state must be preserved and spinner resumed.
+        ui.open(ui_cfg)
+        vim.wait(100)
+        test.assert_true(st.state.checking, 'checking flag should remain true')
+        test.assert_eq(st.state.fetch_total, 2, 'fetch_total was wiped on reopen')
+        test.assert_eq(st.state.fetch_done, 1, 'fetch_done was wiped on reopen')
+        test.assert_not_nil(st.state.fetch_errors['plug-fail'],
+          'in-flight fetch_errors were wiped on reopen')
+        test.assert_true(live_mods.actions.is_spinner_running(),
+          'spinner did not resume on reopen mid-check')
+
+        -- Complete the second fetch and verify the failed plugin stays in Fetch Failed.
+        slow_cb(h.completed(0))
+        vim.wait(2000, function() return not st.state.checking end, 20)
+        test.assert_false(st.state.checking)
+        test.assert_false(live_mods.actions.is_spinner_running())
+        test.assert_not_nil(st.state.fetch_errors['plug-fail'],
+          'pre-reopen fetch error lost after check finished')
+
+        if st.state.win and api.nvim_win_is_valid(st.state.win) then
+          api.nvim_win_close(st.state.win, true)
+        end
+      end)
+
+      utils.restore_pack(orig_pack)
+    end,
+  },
+
+  {
+    name = 'render: update_spinner updates the spinner line and extmarks in place',
+    fn = function()
+      local l = live()
+      local render = require('resonance.ui.render')
+      local buf = api.nvim_create_buf(false, true)
+      local win = api.nvim_open_win(buf, false, {
+        relative = 'editor',
+        row = 1,
+        col = 1,
+        width = 80,
+        height = 20,
+      })
+
+      l.state.state.buf = buf
+      l.state.state.win = win
+      l.state.state.info = {
+        total = 1,
+        loaded = 0,
+        plugins = {
+          name = { 'demo-plug' },
+          type = { 'opt' },
+          path = { '/tmp/demo' },
+          loaded = { false },
+          disabled = { false },
+          trigger = { 'opt' },
+        },
+      }
+      l.state.state.checking = true
+      l.state.state.fetch_total = 4
+      l.state.state.fetch_done = 1
+      l.state.state.pending_count = 0
+      l.state.state.spinner_frame = 1
+
+      render.render()
+      local row = l.state.state.spinner_line_idx
+      test.assert_not_nil(row, 'spinner_line_idx should be recorded by render')
+
+      -- Advance state and call update_spinner directly.
+      l.state.state.spinner_frame = 3
+      l.state.state.fetch_done = 3
+      l.state.state.pending_count = 2
+      render.update_spinner()
+
+      local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+      test.assert_true(line:find('Updates Available (2)', 1, true) ~= nil,
+        'spinner line did not reflect updated pending_count: ' .. tostring(line))
+      test.assert_true(line:find('Resonating (3/4)...', 1, true) ~= nil,
+        'spinner line did not reflect updated progress: ' .. tostring(line))
+      test.assert_true(line:find('⠹', 1, true) ~= nil,
+        'spinner line did not reflect frame 3: ' .. tostring(line))
+
+      local marks = api.nvim_buf_get_extmarks(buf, l.state.ns, { row, 0 }, { row, -1 }, { details = true })
+      test.assert_eq(#marks, 2, 'expected Title and DiagnosticInfo extmarks on spinner line')
+      test.assert_eq(marks[1][4].hl_group, 'Title')
+      test.assert_eq(marks[2][4].hl_group, 'DiagnosticInfo')
+
+      -- When checking is false, update_spinner must be a no-op.
+      l.state.state.checking = false
+      l.state.state.fetch_done = 4
+      render.update_spinner()
+      local unchanged = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+      test.assert_eq(unchanged, line)
+
+      api.nvim_win_close(win, true)
+    end,
+  },
 })
 
 test.print_summary()

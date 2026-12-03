@@ -195,16 +195,24 @@ function M.open(ui_config)
   vbo[st.state.buf].bufhidden = 'wipe'
 
   st.state.win_width = math_floor(vim_o.columns * ui_config.width)
-  st.state.updates, st.state.commits, st.state.fetch_errors = {}, {}, {}
+  st.state.commits = {}
+  -- Preserve in-flight Resonate state if the panel is reopened while a check
+  -- is still running; wiping these mid-flight would drop already-recorded
+  -- errors/updates and zero out fetch_total while callbacks keep mutating it.
+  if not st.state.checking then
+    st.state.updates = {}
+    st.state.fetch_errors = {}
+    st.state.pending_count = 0
+    st.state.fetch_done = 0
+    st.state.fetch_total = 0
+  end
   -- The expanded rows and their details belong to the UI that was open
   -- before. They were left behind, so a reopened UI showed rows still
   -- expanded, and the details of a row were not fetched again: the stale
   -- branches and tags of the previous session were shown instead.
   st.state.expanded = {}
   st.state.pack_details = {}
-  st.state.pending_count = 0
-  st.state.fetch_done = 0
-  st.state.fetch_total = 0
+  st.state.spinner_line_idx = nil
   st.state.view_mode = 'list'
   st.state.icons = resolve_icons(ui_config.icons)
   st.state.keys = resolve_keys(ui_config.keys)
@@ -268,6 +276,7 @@ function M.open(ui_config)
 
   local function on_close()
     cancel_details_task()
+    actions.stop_spinner()
     if st.state.win and nvim_win_is_valid(st.state.win) then
       pcall(nvim_win_close, st.state.win, true)
     end
@@ -289,6 +298,7 @@ function M.open(ui_config)
       -- went away, the old buffer's wipe cleared the new panel's state.
       if st.state.buf ~= args.buf then return end
       cancel_details_task()
+      actions.stop_spinner()
       render_mod.clear()
       st.state.win, st.state.buf = nil, nil
     end,
@@ -313,6 +323,7 @@ function M.open(ui_config)
     st.state.win = win.win
     bind_keys(function()
       cancel_details_task()
+      actions.stop_spinner()
       win:close(); st.state.win, st.state.buf = nil, nil
     end)
   elseif ok_nui then
@@ -329,6 +340,7 @@ function M.open(ui_config)
     st.state.win = popup.winid
     bind_keys(function()
       cancel_details_task()
+      actions.stop_spinner()
       popup:unmount(); st.state.win, st.state.buf = nil, nil
     end)
   else
@@ -351,6 +363,9 @@ function M.open(ui_config)
     bind_keys(on_close)
   end
   render_mod.schedule_render()
+  if st.state.checking then
+    actions.resume_spinner()
+  end
 end
 
 return M

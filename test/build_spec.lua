@@ -1423,6 +1423,96 @@ test.run_suite('resonance.loader.build', {
       if not ok then error(err, 0) end
     end,
   },
+
+  {
+    name = 'run_build: hard timeout closes hung vim.async.Task and closable promise before releasing lock',
+    fn = function()
+      local builds = require('resonance.builds')
+      local root = vim.fn.tempname()
+      vim.fn.mkdir(root, 'p')
+      local name_task = ('async-task-timeout-%.0f'):format(uv.hrtime())
+      local name_promise = ('promise-timeout-%.0f'):format(uv.hrtime())
+
+      local orig_timeout = builds.HARD_TIMEOUT_MS
+      builds.HARD_TIMEOUT_MS = 120
+
+      local ok, err = pcall(function()
+        -- Case 1: Lua hook returning a hung vim.async.Task awaiting a closable.
+        local task_closed = false
+        local lock_held_at_close = nil
+        local done_ok, done_err = nil, nil
+        build.run_build(name_task, root, function()
+          return vim.async.run(function()
+            vim.async.pawait(1, function()
+              return {
+                close = function()
+                  task_closed = true
+                  lock_held_at_close = builds.holds_lock(name_task)
+                end,
+              }
+            end)
+          end)
+        end, 'hash1', function(res_ok, res_err)
+          done_ok = res_ok
+          done_err = res_err
+        end)
+
+        local finished = vim.wait(2000, function() return done_ok ~= nil end, 20)
+        test.assert_true(finished, 'hung vim.async.Task build did not settle on timeout')
+        test.assert_false(done_ok, 'hung vim.async.Task should have settled as failed')
+        test.assert_true(tostring(done_err):find('timed out', 1, true) ~= nil,
+          'expected timeout error, got: ' .. tostring(done_err))
+        test.assert_true(task_closed, 'inner vim.async.Task was not closed on hard timeout')
+        test.assert_true(lock_held_at_close,
+          'cross-session lock was released before closing the inner vim.async.Task')
+        test.assert_false(builds.holds_lock(name_task),
+          'cross-session lock was leaked after vim.async.Task timeout')
+
+        -- Case 2: Lua hook returning a promise with :await() and :close().
+        local promise_closed = false
+        local promise_lock_held_at_close = nil
+        local p_done_ok, p_done_err = nil, nil
+        build.run_build(name_promise, root, function()
+          local resume_cb
+          return {
+            await = function()
+              return vim.async.pawait(1, function(cb)
+                resume_cb = cb
+                return { close = function() end }
+              end)
+            end,
+            close = function()
+              promise_closed = true
+              promise_lock_held_at_close = builds.holds_lock(name_promise)
+              if resume_cb then resume_cb(false, 'cancelled') end
+            end,
+          }
+        end, 'hash1', function(res_ok, res_err)
+          p_done_ok = res_ok
+          p_done_err = res_err
+        end)
+
+        local p_finished = vim.wait(2000, function() return p_done_ok ~= nil end, 20)
+        test.assert_true(p_finished, 'hung promise build did not settle on timeout')
+        test.assert_false(p_done_ok, 'hung promise should have settled as failed')
+        test.assert_true(tostring(p_done_err):find('timed out', 1, true) ~= nil,
+          'expected timeout error for promise, got: ' .. tostring(p_done_err))
+        test.assert_true(promise_closed, 'closable promise was not closed on hard timeout')
+        test.assert_true(promise_lock_held_at_close,
+          'cross-session lock was released before closing the promise')
+        test.assert_false(builds.holds_lock(name_promise),
+          'cross-session lock was leaked after promise timeout')
+      end)
+
+      builds.HARD_TIMEOUT_MS = orig_timeout
+      if builds.holds_lock(name_task) then builds.release_lock(name_task) end
+      if builds.holds_lock(name_promise) then builds.release_lock(name_promise) end
+      clear_marker(name_task)
+      clear_marker(name_promise)
+      vim.fn.delete(root, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
 })
 
 test.print_summary()

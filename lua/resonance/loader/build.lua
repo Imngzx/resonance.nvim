@@ -341,6 +341,8 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
   local started = false
   local lock_owned = false
   local lock_kept = false
+  local running_task = nil
+  local timeout_msg = nil
 
   ---@param quiet? boolean settle without a notification
   ---@param keep_lock? boolean keep the cross-session lock until the killed child exits
@@ -374,6 +376,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       lock_owned = false
     end
     running_objects[name] = nil
+    running_task = nil
 
     -- `started` is false for a build that never got past builds.start():
     -- it sent no running message, so there is nothing to close.
@@ -461,7 +464,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
 
       -- The hard timeout kills the build if it runs too long. A build that
       -- runs for ten minutes is stuck, not slow.
-      local timeout_msg = 'the build timed out after ' ..
+      timeout_msg = 'the build timed out after ' ..
         tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds'
       local function kill_running(timeout_name)
         if killed then return end
@@ -478,17 +481,25 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         end
       end
       builds.arm_hard_timeout(name, function(timeout_name)
+        timed_out = true
         if running_objects[timeout_name] then
           kill_running(timeout_name)
           -- Keep the lock until the child process exits so another session
           -- does not write into the directory while it is still terminating.
           finish(false, timeout_msg, nil, nil, true)
         else
-          -- No process has started yet (e.g. still queued on the semaphore):
-          -- settle and release the lock now, and cancel the queued task so it
-          -- cannot start later when a slot opens.
-          finish(false, timeout_msg)
+          -- Close any inner async Task or closable promise before releasing
+          -- the lock so it does not keep running in the background while
+          -- another build can acquire the lock.
+          if running_task then
+            local task = running_task
+            running_task = nil
+            if type(task.close) == 'function' then
+              pcall(task.close, task)
+            end
+          end
           if build_run then pcall(build_run.close, build_run) end
+          finish(false, timeout_msg)
         end
       end, nil, function(timeout_name)
         -- Runs in the libuv timer's fast-event context so a blocking
@@ -511,7 +522,18 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         local rt = type(result)
         if rt == 'table' or rt == 'userdata' then
           if type(result.await) == 'function' then
+            if timed_out or settled then
+              if type(result.close) == 'function' then pcall(result.close, result) end
+              finish(false, timeout_msg)
+              return
+            end
+            running_task = result
             local ok, err = result:await()
+            if running_task == result then running_task = nil end
+            if timed_out then
+              finish(false, timeout_msg)
+              return
+            end
             if not ok then
               error(err or 'build failed', 0)
             end
@@ -520,7 +542,18 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             -- (blocking) and vim.async.await(task) (cooperative). Handle it
             -- before SystemObj so its return value is not parsed as
             -- { code, stdout, stderr }.
+            if timed_out or settled then
+              if type(result.close) == 'function' then pcall(result.close, result) end
+              finish(false, timeout_msg)
+              return
+            end
+            running_task = result
             get_async().await(result)
+            if running_task == result then running_task = nil end
+            if timed_out then
+              finish(false, timeout_msg)
+              return
+            end
           elseif type(result.wait) == 'function' then
             if timed_out then
               if type(result.close) == 'function' then
@@ -622,6 +655,10 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       finish(true, nil)
     end)
     build_run:on_complete(function(err)
+      if timed_out then
+        finish(false, timeout_msg)
+        return
+      end
       if not err then return end
       finish(false, err)
     end)

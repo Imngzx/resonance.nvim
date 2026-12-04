@@ -400,7 +400,7 @@ Keys (`bind_keys`, `ui/init.lua`, customizable via `ui.keys`):
 |---|---|---|
 | `<CR>` | Expand a row. Branches and tags for **that one plugin** are fetched with `info = true` in a cancellable async task. | `actions.toggle_details` |
 | `r` | Resonate (below). | `actions.check_updates_network` |
-| `u` / `U` | `vim.pack.update` for one plugin / all pending ones. | `actions.update_plugins` |
+| `u` / `U` | `vim.pack.update` for one plugin / all pending ones (offline when already fetched by Resonate). | `actions.update_plugins` |
 | `s` | Hide a pending update from the list. | `ui/init.lua` |
 | `c` | Ask for a branch/tag/commit and run `git checkout`. | `actions.checkout_plugin` |
 | `dd` | `vim.pack.del`, then delete the build marker. | `actions.uninstall_plugin` |

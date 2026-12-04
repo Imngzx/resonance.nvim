@@ -103,6 +103,148 @@ test.run_suite('resonance.ui', {
   },
 
   {
+    name = 'actions: update_plugins passes offline = true when all names are pending',
+    fn = function()
+      local l = live()
+      local captured_opts = nil
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          update = function(_, opts)
+            captured_opts = opts
+            return true
+          end,
+          get = function() return {} end,
+        }
+      end
+
+      l.state.state.info = { total = 0, loaded = 0, plugins = { name = {}, path = {} } }
+      l.state.state.updates = {
+        ['plug-a'] = { 'abc1234 feat: a' },
+        ['plug-b'] = { 'def5678 feat: b' },
+      }
+      l.state.state.updating = false
+
+      with_capture(function()
+        l.actions.update_plugins({ 'plug-a', 'plug-b' })
+      end)
+      vim.wait(500, function() return captured_opts ~= nil end, 10)
+
+      l.utils.get_pack = orig_get_pack
+
+      test.assert_not_nil(captured_opts)
+      test.assert_true(captured_opts.force)
+      test.assert_true(captured_opts.offline)
+    end,
+  },
+
+  {
+    name = 'actions: update_plugins passes offline = false when a name is not pending',
+    fn = function()
+      local l = live()
+      local captured_opts = nil
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          update = function(_, opts)
+            captured_opts = opts
+            return true
+          end,
+          get = function() return {} end,
+        }
+      end
+
+      l.state.state.info = { total = 0, loaded = 0, plugins = { name = {}, path = {} } }
+      l.state.state.updates = {}
+      l.state.state.updating = false
+
+      with_capture(function()
+        l.actions.update_plugins({ 'plug-a' })
+      end)
+      vim.wait(500, function() return captured_opts ~= nil end, 10)
+
+      l.utils.get_pack = orig_get_pack
+
+      test.assert_not_nil(captured_opts)
+      test.assert_true(captured_opts.force)
+      test.assert_false(captured_opts.offline)
+    end,
+  },
+
+  {
+    name = 'actions: update_plugins passes offline = false for a mixed list',
+    fn = function()
+      local l = live()
+      local captured_opts = nil
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          update = function(_, opts)
+            captured_opts = opts
+            return true
+          end,
+          get = function() return {} end,
+        }
+      end
+
+      l.state.state.info = { total = 0, loaded = 0, plugins = { name = {}, path = {} } }
+      l.state.state.updates = { ['plug-a'] = { 'abc1234 feat: a' } }
+      l.state.state.updating = false
+
+      with_capture(function()
+        l.actions.update_plugins({ 'plug-a', 'plug-b' })
+      end)
+      vim.wait(500, function() return captured_opts ~= nil end, 10)
+
+      l.utils.get_pack = orig_get_pack
+
+      test.assert_not_nil(captured_opts)
+      test.assert_true(captured_opts.force)
+      test.assert_false(captured_opts.offline)
+    end,
+  },
+
+  {
+    name = 'actions: update_plugins respects explicit opts.offline override',
+    fn = function()
+      local l = live()
+      local calls = {}
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          update = function(_, opts)
+            calls[#calls + 1] = opts
+            return true
+          end,
+          get = function() return {} end,
+        }
+      end
+
+      l.state.state.info = { total = 0, loaded = 0, plugins = { name = {}, path = {} } }
+      l.state.state.updates = { ['plug-a'] = { 'abc1234 feat: a' } }
+      l.state.state.updating = false
+
+      -- Force online even when pending.
+      with_capture(function()
+        l.actions.update_plugins({ 'plug-a' }, { offline = false })
+      end)
+      vim.wait(500, function() return #calls == 1 and not l.state.state.updating end, 10)
+
+      -- Force offline even when not pending.
+      with_capture(function()
+        l.actions.update_plugins({ 'plug-b' }, { offline = true })
+      end)
+      vim.wait(500, function() return #calls == 2 and not l.state.state.updating end, 10)
+
+      l.utils.get_pack = orig_get_pack
+
+      test.assert_eq(#calls, 2)
+      test.assert_false(calls[1].offline)
+      test.assert_true(calls[2].offline)
+    end,
+  },
+
+  {
     name = 'actions: uninstall_plugin declines when confirm is rejected',
     fn = function()
       local orig_confirm = vim.fn.confirm

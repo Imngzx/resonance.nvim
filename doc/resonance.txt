@@ -823,8 +823,12 @@ actually has.
         is in flight the key is inert, so holding it cannot stack
         notifications.
 
-    actions.update_plugins(names)
-        Update specified plugins via vim.pack.update.
+    actions.update_plugins(names, [opts])
+        Update specified plugins via vim.pack.update. Passes `offline = true`
+        when every plugin in `names` is already listed in `state.updates`
+        (fetched by Resonate), and `offline = false` otherwise.
+        opts: optional table:
+            offline (boolean)  override the automatic offline decision
 
     actions.checkout_plugin(name)
         Interactive git checkout for plugin.

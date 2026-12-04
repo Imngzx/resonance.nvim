@@ -391,16 +391,34 @@ function M.toggle_details()
   render_mod.render()
 end
 
-function M.update_plugins(names)
+---@param names string[]
+---@param opts? { offline?: boolean }
+function M.update_plugins(names, opts)
   if #names == 0 or st.state.updating then return end
 
   local pack = utils.get_pack()
   if pack and pack.update then
+    local offline
+    if opts and opts.offline ~= nil then
+      offline = opts.offline
+    else
+      -- Resonate already fetched every plugin in st.state.updates; passing
+      -- offline = true avoids a redundant blocking git fetch in vim.pack.update.
+      local updates = st.state.updates
+      offline = true
+      for i = 1, #names do
+        if not (updates and updates[names[i]]) then
+          offline = false
+          break
+        end
+      end
+    end
+
     st.state.updating = true
     utils.notify('Updating ' .. table_concat(names, ', ') .. '...', vim_log_levels.INFO)
 
     schedule(function()
-      local ok, err = utils.with_pack_op(pack.update, names, { force = true, offline = false })
+      local ok, err = utils.with_pack_op(pack.update, names, { force = true, offline = offline })
       st.state.updating = false
 
       if not ok then

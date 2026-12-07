@@ -9,6 +9,7 @@ local uv = vim.uv
 
 local get_autocmds = api.nvim_get_autocmds
 local exec_autocmds = api.nvim_exec_autocmds
+local nvim_buf_is_valid = api.nvim_buf_is_valid
 local pcall = pcall
 local tostring = tostring
 local vim_log_levels = vim.log.levels
@@ -97,6 +98,11 @@ end
 
 M.mark_group_fired = mark_group_fired
 
+local function prune_buf(buf)
+  fired_events[buf] = nil
+  fired_groups[buf] = nil
+end
+
 -- Record which events have fired, per buffer. The replay uses this to avoid
 -- re-firing an event that already ran for the buffer being loaded: when a
 -- plugin loads on BufReadPre, BufRead and BufReadPost are still to come for
@@ -114,6 +120,7 @@ local function setup_event_tracker()
     api.nvim_create_autocmd(name, {
       group = tracker_group,
       callback = function(args)
+        if not nvim_buf_is_valid(args.buf) then return end
         mark_fired(name, args.buf)
         -- Mark every trigger group that existed when this event fired: they
         -- have seen the event, so the replay must not fire them again.
@@ -137,8 +144,7 @@ local function setup_event_tracker()
   api.nvim_create_autocmd('BufWipeout', {
     group = tracker_group,
     callback = function(args)
-      fired_events[args.buf] = nil
-      fired_groups[args.buf] = nil
+      prune_buf(args.buf)
     end,
   })
 end
@@ -181,7 +187,7 @@ end
 function M.replay_for_buffer(buf)
   local fired = {}
   if not buf then return fired end
-  if not api.nvim_buf_is_valid(buf) then return fired end
+  if not nvim_buf_is_valid(buf) then return fired end
   M.ensure_tracker()
   local api_exec = exec_autocmds
 
@@ -200,6 +206,7 @@ function M.replay_for_buffer(buf)
   -- which is what caused the duplicate handlers and the E218 recursion. So
   -- the event is fired once per pending group, scoped to that group.
   local function fire_groups(event)
+    if not nvim_buf_is_valid(buf) then return end
     local autocmds = get_autocmds({ event = event })
     local done = {}
     local any = false
@@ -223,6 +230,14 @@ function M.replay_for_buffer(buf)
             )
           end
           any = true
+          -- A handler (e.g. a directory explorer hijacking BufEnter) can wipe
+          -- the buffer mid-replay. Inside a non-nested autocmd BufWipeout does
+          -- not fire, so prune the dead buffer here and stop before firing
+          -- remaining groups against an invalid buffer id.
+          if not nvim_buf_is_valid(buf) then
+            prune_buf(buf)
+            break
+          end
         end
       end
     end
@@ -338,6 +353,10 @@ local function fire_new_groups(event, target, data, existing, buf)
       target.data = data
       target.modeline = false
       exec_autocmds(event, target)
+      if buf and not nvim_buf_is_valid(buf) then
+        prune_buf(buf)
+        break
+      end
     end
   end
 end
@@ -368,13 +387,13 @@ function M.after_load(ev, snap)
           if PATTERN_EVENTS[name] then
             local pattern = (ev.match ~= nil and ev.match ~= '') and ev.match or '*'
             fire_new_groups(name, { pattern = pattern }, ev.data, existing, nil)
-          elseif buf and api.nvim_buf_is_valid(buf) then
+          elseif buf and nvim_buf_is_valid(buf) then
             fire_new_groups(name, { buf = buf }, ev.data, existing, buf)
           end
         -- A predecessor is replayed only when it ran, or is running, for
         -- this buffer. When a plugin loads from BufReadPre, BufReadPost is
         -- still to come for this read and fires naturally.
-        elseif buf and api.nvim_buf_is_valid(buf) and predecessor_ran(name, buf) then
+        elseif buf and nvim_buf_is_valid(buf) and predecessor_ran(name, buf) then
           fire_new_groups(name, { buf = buf }, nil, existing, buf)
         end
       end

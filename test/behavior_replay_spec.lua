@@ -493,6 +493,100 @@ test.run_suite('resonance.behavior.replay', {
         'replay error was not reported via utils.notify: ' .. vim.inspect(notices))
     end,
   },
+
+  {
+    name = 'replay: stops cleanly when a handler wipes the buffer mid-replay',
+    fn = function()
+      -- Opening a directory (e.g. from yazi) lets a BufEnter handler like a
+      -- file explorer hijack and wipe the directory buffer mid-replay. The
+      -- remaining BufEnter groups and subsequent FileType groups must not
+      -- run against the dead buffer id, must not emit Replay errors, and
+      -- must not re-insert the wiped buffer into fired_groups.
+      local l = live()
+      local replay = require('resonance.loader.replay')
+      local buf = api.nvim_create_buf(false, true)
+      api.nvim_set_current_buf(buf)
+
+      local same_event_after_wipe = 0
+      local later_event_after_wipe = 0
+
+      local wiper_group = scratch_group('ResonanceReplayBufWiper')
+      api.nvim_create_autocmd('BufEnter', {
+        group = wiper_group,
+        buf = buf,
+        callback = function()
+          if api.nvim_buf_is_valid(buf) then
+            api.nvim_buf_delete(buf, { force = true })
+          end
+        end,
+      })
+
+      local after_group = scratch_group('ResonanceReplayAfterWipe')
+      api.nvim_create_autocmd('BufEnter', {
+        group = after_group,
+        buf = buf,
+        callback = function() same_event_after_wipe = same_event_after_wipe + 1 end,
+      })
+
+      local ft_group = scratch_group('ResonanceReplayFtAfterWipe')
+      api.nvim_create_autocmd('FileType', {
+        group = ft_group,
+        buf = buf,
+        callback = function() later_event_after_wipe = later_event_after_wipe + 1 end,
+      })
+
+      local notices = capture_and_wait(function()
+        l.loader.replay_for_buffer(buf)
+      end, 200)
+
+      test.assert_false(api.nvim_buf_is_valid(buf), 'test setup: buffer should be wiped')
+      test.assert_eq(same_event_after_wipe, 0, 'remaining BufEnter group ran after buffer wipe')
+      test.assert_eq(later_event_after_wipe, 0, 'FileType group ran after buffer wipe')
+      test.assert_false(noticed(notices, 'Replay error'),
+        'unexpected replay error after buffer wipe: ' .. vim.inspect(notices))
+      test.assert_eq(replay.fired_groups[buf], nil,
+        'wiped buffer leaked back into fired_groups')
+      test.assert_eq(replay.fired_events[buf], nil,
+        'wiped buffer leaked back into fired_events')
+    end,
+  },
+
+  {
+    name = 'replay: after_load stops cleanly when a new group wipes the buffer',
+    fn = function()
+      local l = live()
+      local replay = require('resonance.loader.replay')
+      local buf = api.nvim_create_buf(false, true)
+      api.nvim_set_current_buf(buf)
+      local snap = replay.snapshot('BufEnter')
+
+      local second_group_ran = 0
+
+      local wiper_group = scratch_group('ResonanceAfterLoadWiper')
+      api.nvim_create_autocmd('BufEnter', {
+        group = wiper_group,
+        buf = buf,
+        callback = function()
+          if api.nvim_buf_is_valid(buf) then
+            api.nvim_buf_delete(buf, { force = true })
+          end
+        end,
+      })
+
+      local second_group = scratch_group('ResonanceAfterLoadSecond')
+      api.nvim_create_autocmd('BufEnter', {
+        group = second_group,
+        buf = buf,
+        callback = function() second_group_ran = second_group_ran + 1 end,
+      })
+
+      local ok, err = pcall(replay.after_load, { event = 'BufEnter', buf = buf }, snap)
+      test.assert_true(ok, 'after_load should not error when a handler wipes the buffer: ' .. tostring(err))
+      test.assert_eq(second_group_ran, 0, 'second group ran after buffer wipe')
+      test.assert_eq(replay.fired_groups[buf], nil,
+        'wiped buffer leaked back into fired_groups')
+    end,
+  },
 })
 
 test.print_summary()

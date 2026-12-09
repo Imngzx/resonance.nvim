@@ -193,6 +193,25 @@ event = { "InsertEnter", "User MasonLoaded" }
 An unknown event name is reported with a notification and skipped; the
 rest of the spec, and every spec after it, still loads.
 
+### 3. FileType (`ft`)
+
+Use `ft` as a shorthand for the native `FileType` event when a plugin is only
+needed for specific filetypes (for example, `lazydev.nvim` for Lua files). It
+accepts a single filetype string or a list of filetypes:
+
+**Examples:**
+
+```lua
+-- Single filetype (e.g. lazydev.nvim)
+ft = "lua"
+
+-- Multiple filetypes
+ft = { "lua", "python" }
+```
+
+When a plugin loads via `ft`, Resonance replays `FileType` to the handlers the
+plugin registers during load so it attaches to the current buffer immediately.
+
 ### Package Specs
 
 Resonance accepts native `vim.pack` fields: `src`, `name`, `version`, and `data`. A source can also be supplied as the first positional value or through the `url` compatibility alias; Resonance normalizes both to `src` before calling `vim.pack.add()`.
@@ -242,6 +261,7 @@ resonance.load({
 
     event = { "BufReadPre", "BufNewFile" },
     -- For VeryLazy: event = "VeryLazy"
+    -- Filetype trigger: ft = "lua" or ft = { "lua", "python" }
     config = function()
 
       local name = require('plugin1_name')

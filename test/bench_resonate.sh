@@ -16,7 +16,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-[ "${RESONANCE_TEST_ALLOW_STALE:-}" = 1 ] || "$REPO/test/dev_env.sh" sync
+[[ "${RESONANCE_TEST_ALLOW_STALE:-}" = 1 ]] || "$REPO/test/dev_env.sh" sync
 INSTALLED="$("$REPO/test/dev_env.sh" path)"
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/resonance-bench.XXXXXX")"

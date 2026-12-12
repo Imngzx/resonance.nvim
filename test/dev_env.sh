@@ -28,7 +28,7 @@ export RESONANCE_DEV_ENV="$DEV"
 INSTALLED="$XDG_DATA_HOME/nvim/site/pack/core/opt/resonance.nvim"
 
 bootstrap() {
-  [ -d "$INSTALLED" ] && return 0
+  [[ -d "$INSTALLED" ]] && return 0
   mkdir -p "$XDG_CONFIG_HOME/nvim" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
   # An empty init.lua: the isolated config must not fall back to anything.
   : > "$XDG_CONFIG_HOME/nvim/init.lua"
@@ -66,7 +66,7 @@ run_lua_files() {
     nvim --headless "${args[@]}" -c "qall" || status=$?
   fi
   # 124: stopped by timeout. 137: it had to be killed.
-  if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+  if [[ "$status" -eq 124 || "$status" -eq 137 ]]; then
     echo >&2
     echo "TIMEOUT: the run was stopped after ${limit} s (RESONANCE_SUITE_TIMEOUT_S)." >&2
     echo "The test running at that moment: $(cat "$DEV/current_test" 2>/dev/null || echo unknown)" >&2
@@ -76,7 +76,7 @@ run_lua_files() {
 
 run_tests() {
   cd "$REPO"
-  if [ $# -eq 0 ]; then
+  if [[ $# -eq 0 ]]; then
     run_lua_files test/run_all.lua
     return
   fi
@@ -84,7 +84,7 @@ run_tests() {
 }
 
 cmd="${1:-}"
-[ $# -gt 0 ] && shift
+[[ $# -gt 0 ]] && shift
 case "$cmd" in
   bootstrap) bootstrap ;;
   sync) bootstrap; sync ;;
@@ -92,7 +92,7 @@ case "$cmd" in
     bootstrap
     # Mutation checks edit the installed copy on purpose; syncing would undo
     # the mutation before the run.
-    [ "${RESONANCE_TEST_ALLOW_STALE:-}" = 1 ] || sync
+    [[ "${RESONANCE_TEST_ALLOW_STALE:-}" = 1 ]] || sync
     run_tests "$@"
     ;;
   nvim) bootstrap; exec nvim "$@" ;;

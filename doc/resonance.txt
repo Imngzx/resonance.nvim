@@ -132,7 +132,8 @@ Common fields:
     src (string)        Git repository URL (required). `url`, or the URL as
                         the first element, means the same
     name (string)       Override plugin name (derived from URL if omitted)
-    version (string)    Git tag/branch/commit to checkout
+    version (string|vim.VersionRange) Git tag/branch/commit, or
+                        |vim.version.range()|
     data (any)          Passed through to |vim.pack| unchanged
     event (string|table) Lazy load on autocmd event(s)
     cmd (string|table)  Lazy load on command(s)
@@ -373,10 +374,11 @@ to the |Progress| event can show it too: filter on
 
 4.4 Version Pinning                                *resonance-version*
 
-Pin to specific tag, branch, or commit:
-    version = 'v1.0.0'      -- Tag
-    version = 'main'        -- Branch
-    version = 'abc1234'     -- Commit hash
+Pin to a specific tag, branch, commit, or semver range:
+    version = 'v1.0.0'                  -- Tag
+    version = 'main'                    -- Branch
+    version = 'abc1234'                 -- Commit hash
+    version = vim.version.range('1.0')  -- Semver range (|vim.version.range()|)
 
 In a spec with several plugins, pin each one in its own table:
     plugin = {

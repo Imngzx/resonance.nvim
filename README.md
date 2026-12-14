@@ -278,6 +278,7 @@ resonance.load({
     version = 'v1.0.0',  -- Tag
     -- version = 'main',     -- Branch
     -- version = 'abc1234',  -- Commit hash
+    -- version = vim.version.range('1.0'),  -- Semver range
     -- No trigger: loads eagerly on VimEnter. Use a trigger if you want
     -- the plugin to stay unloaded until you need it.
   },

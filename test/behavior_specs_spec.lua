@@ -92,6 +92,26 @@ test.run_suite('resonance.behavior.specs', {
   },
 
   {
+    name = 'specs: vim.version.range() version reaches vim.pack.add intact',
+    fn = function()
+      local stub = test.stub_pack()
+      local name = fresh('ver-range')
+      local cmd = 'VerRange' .. run_id:sub(-4)
+      local range = vim.version.range('1.0')
+      _G.resonance.load({
+        src = 'https://github.com/test/' .. name,
+        version = range,
+        cmd = cmd,
+      })
+      pcall(vim.cmd, cmd)
+      local added = find_added(stub, name)
+      test.assert_not_nil(added, 'the plugin was never installed')
+      test.assert_eq(type(added) == 'table' and added.version or nil, range,
+        'the vim.VersionRange did not reach vim.pack.add intact: ' .. vim.inspect(added))
+    end,
+  },
+
+  {
     name = "specs: plugin = { 'url1', 'url2' } is still two plugins",
     fn = function()
       local stub = test.stub_pack()

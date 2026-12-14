@@ -66,7 +66,7 @@ end
 ---@field [1]? string Plugin Full URL (e.g., "https://github.com/user/repo")
 ---@field src? string Alias for URL
 ---@field url? string Alias for URL
----@field version? string Branch, tag, or commit hash to checkout
+---@field version? string|vim.VersionRange Branch, tag, commit hash, or `vim.version.range()`
 ---@field name? string Custom name for the plugin directory
 ---@field build? string|function Build command (e.g., "make") or Lua function
 

@@ -353,6 +353,47 @@ test.run_suite('resonance.ui', {
   },
 
   {
+    name = 'render: disabled plugin with pending update or fetch error appears in its status section',
+    fn = function()
+      local l = live()
+      l.state.state.buf = vim.api.nvim_create_buf(false, true)
+      l.state.state.win = vim.api.nvim_get_current_win()
+      l.state.state.win_width = 100
+      l.state.state.view_mode = 'list'
+      l.state.state.info = {
+        total = 3,
+        loaded = 0,
+        plugins = {
+          name = { 'fzf-pending', 'fzf-failed', 'fzf-clean' },
+          type = { 'opt', 'opt', 'opt' },
+          path = { '/tmp/fzf-pending', '/tmp/fzf-failed', '/tmp/fzf-clean' },
+          loaded = { false, false, false },
+          disabled = { true, true, true },
+          trigger = { 'cmd', 'cmd', 'cmd' },
+        },
+        load_times = {},
+      }
+      l.state.state.updates = {
+        ['fzf-pending'] = { 'abc1234 feat: update fzf' },
+      }
+      l.state.state.fetch_errors = {
+        ['fzf-failed'] = 'network error',
+      }
+      l.state.state.expanded = { ['fzf-pending'] = true }
+
+      require('resonance.ui.render').render()
+
+      local text = table.concat(vim.api.nvim_buf_get_lines(l.state.state.buf, 0, -1, false), '\n')
+      test.assert_contains(text, 'Updates Available (1)')
+      test.assert_contains(text, 'abc1234 feat: update fzf')
+      test.assert_contains(text, 'disabled(cond)')
+      test.assert_contains(text, 'Fetch Failed (1)')
+      test.assert_contains(text, 'network error')
+      test.assert_contains(text, 'disabled: 3')
+    end,
+  },
+
+  {
     name = 'actions: uninstall_plugin declines when confirm is rejected',
     fn = function()
       local orig_confirm = vim.fn.confirm

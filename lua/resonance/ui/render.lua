@@ -317,19 +317,21 @@ local function build_content()
   local fetch_errors = st.state.fetch_errors or {}
   if not info.total then return {}, {} end
 
+  local disabled_total = 0
   for i = 1, info.total do
     local n = names[i]
     local nlen = #n
     if nlen > max_name_len then max_name_len = nlen end
-    if disableds[i] then
-      d_idx = d_idx + 1
-      disabled_idx[d_idx] = i
-    elseif updates[n] then
+    if disableds[i] then disabled_total = disabled_total + 1 end
+    if updates[n] then
       p_idx = p_idx + 1
       pending_idx[p_idx] = i
     elseif fetch_errors[n] then
       f_idx = f_idx + 1
       failed_idx[f_idx] = i
+    elseif disableds[i] then
+      d_idx = d_idx + 1
+      disabled_idx[d_idx] = i
     else
       c_idx = c_idx + 1
       clean_idx[c_idx] = i
@@ -488,7 +490,10 @@ local function build_content()
       add(spinner_text(), 'DiagnosticInfo')
     end
     nl()
-    for i = 1, p_idx do draw_plugin(pending_idx[i], true) end
+    for i = 1, p_idx do
+      local idx = pending_idx[i]
+      draw_plugin(idx, true, disableds[idx])
+    end
   end
 
   if f_idx > 0 then
@@ -498,7 +503,7 @@ local function build_content()
     nl()
     for i = 1, f_idx do
       local idx = failed_idx[i]
-      draw_plugin(idx, false, false, fetch_errors[names[idx]])
+      draw_plugin(idx, false, disableds[idx], fetch_errors[names[idx]])
     end
   end
 
@@ -506,9 +511,9 @@ local function build_content()
   add(string_format('  Up To Date (%d)', c_idx), 'Title')
   add('    ' .. icons.loaded .. ' ', 'Statement')
   add(string_format('Loaded: %d', info.loaded), 'Comment')
-  if d_idx > 0 then
+  if disabled_total > 0 then
     add('    ' .. icons.disabled .. ' ', 'DiagnosticError')
-    add(string_format('disabled: %d', d_idx), 'Comment')
+    add(string_format('disabled: %d', disabled_total), 'Comment')
   end
   nl()
 

@@ -67,7 +67,7 @@ if not vim.uv.fs_stat(pack_path) then
     pack_path }):wait()
 end
 
-vim.opt.rtp:prepend(pack_path)
+vim.cmd.packadd('resonance.nvim')
 -- Don't worry, both method works well (≧◡≦)
 
 -- =====================================================================

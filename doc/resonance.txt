@@ -53,7 +53,6 @@ Requirements:
 
 Using |vim.pack| (recommended):
     :lua vim.pack.add({{src='https://github.com/Imngzx/resonance.nvim'}})
-    :packadd resonance.nvim
 
 To stay on a tagged release instead of the latest commit, pin it: >lua
     vim.pack.add({{
@@ -66,6 +65,7 @@ Manual installation:
       ~/.local/share/nvim/site/pack/core/opt/resonance.nvim
 
 Then add to your init.lua:
+    vim.cmd.packadd('resonance.nvim')
     require('resonance').setup()
 
 ==============================================================================

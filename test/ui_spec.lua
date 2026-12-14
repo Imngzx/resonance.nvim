@@ -245,6 +245,114 @@ test.run_suite('resonance.ui', {
   },
 
   {
+    name = 'actions: update_plugins forwards opts.target = lockfile',
+    fn = function()
+      local l = live()
+      local calls = {}
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          update = function(names, opts)
+            calls[#calls + 1] = { names = names, opts = opts }
+            return true
+          end,
+          get = function() return {} end,
+        }
+      end
+
+      l.state.state.info = { total = 0, loaded = 0, plugins = { name = {}, path = {} } }
+      l.state.state.updates = {}
+      l.state.state.updating = false
+
+      local notices = with_capture(function()
+        l.actions.update_plugins({ 'plug-a' }, { target = 'lockfile' })
+      end)
+      vim.wait(500, function() return #calls == 1 and not l.state.state.updating end, 10)
+      vim.wait(50, function() return false end, 10)
+
+      -- Default call omits target.
+      with_capture(function()
+        l.actions.update_plugins({ 'plug-a' })
+      end)
+      vim.wait(500, function() return #calls == 2 and not l.state.state.updating end, 10)
+
+      l.utils.get_pack = orig_get_pack
+
+      test.assert_eq(#calls, 2)
+      test.assert_eq(calls[1].names[1], 'plug-a')
+      test.assert_eq(calls[1].opts.target, 'lockfile')
+      test.assert_true(calls[1].opts.force)
+      test.assert_nil(calls[2].opts.target)
+      test.assert_contains(table.concat(notices, '\n'), 'Restoring plug-a to lockfile')
+    end,
+  },
+
+  {
+    name = 'ui: C key restores plugin under cursor to lockfile',
+    fn = function()
+      local l = live()
+      local ui = require('resonance.ui')
+      local orig_update = l.actions.update_plugins
+      local received = {}
+      l.actions.update_plugins = function(names, opts)
+        received[#received + 1] = { names = names, opts = opts }
+      end
+
+      ui.open({ border = 'rounded', title = 'Test', width = 0.6, height = 0.6, backdrop = 0 })
+      local buf = l.state.state.buf
+      local win = l.state.state.win
+      test.assert_not_nil(buf)
+      test.assert_not_nil(win)
+
+      l.state.state.info = {
+        total = 1,
+        loaded = 1,
+        plugins = {
+          name = { 'some-plugin' },
+          type = { 'opt' },
+          path = { '/tmp/some-plugin' },
+          loaded = { true },
+          disabled = { false },
+          trigger = { 'event' },
+        },
+        load_times = {},
+      }
+      require('resonance.ui.render').render()
+
+      -- Find the keymap callback for C on the panel buffer.
+      local maps = vim.api.nvim_buf_get_keymap(buf, 'n')
+      local restore_cb = nil
+      for i = 1, #maps do
+        if maps[i].lhs == 'C' then
+          restore_cb = maps[i].callback
+          break
+        end
+      end
+      test.assert_not_nil(restore_cb, 'C keymap was not bound')
+
+      -- On a non-plugin line (line 1 header), C does nothing.
+      vim.api.nvim_win_set_cursor(win, { 1, 0 })
+      restore_cb()
+      test.assert_eq(#received, 0)
+
+      -- On the plugin line, C calls update_plugins({ name }, { target = 'lockfile' }).
+      local target_line = l.state.state.name_to_line['some-plugin']
+      test.assert_not_nil(target_line, 'expected plugin row for some-plugin')
+      vim.api.nvim_win_set_cursor(win, { target_line, 0 })
+      restore_cb()
+
+      l.actions.update_plugins = orig_update
+      if vim.api.nvim_win_is_valid(win) then
+        vim.api.nvim_win_close(win, true)
+      end
+
+      test.assert_eq(#received, 1)
+      test.assert_eq(received[1].names[1], 'some-plugin')
+      test.assert_eq(received[1].opts and received[1].opts.target or nil, 'lockfile')
+    end,
+  },
+
+  {
     name = 'actions: uninstall_plugin declines when confirm is rejected',
     fn = function()
       local orig_confirm = vim.fn.confirm

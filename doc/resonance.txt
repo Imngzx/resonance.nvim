@@ -471,7 +471,7 @@ In the Resonance UI buffer (action name in parentheses):
     dd           Uninstall plugin under cursor (uninstall)
     S            Search the source of all plugins (search)
     D            Open the pack directory in an explorer (open_dir)
-    C            Run native vim.pack.update, offline (review)
+    C            Restore plugin under cursor to lockfile (restore)
     A            Toggle DAG view (dag)
     q / <Esc>    Close UI (close)
 
@@ -492,9 +492,14 @@ actions keep their defaults; invalid values warn and fall back to the default: >
     })
 <
 
-`u`, `s`, `c`, `dd` and <CR> act on the plugin whose row, commit line or
+`u`, `s`, `c`, `C`, `dd` and <CR> act on the plugin whose row, commit line or
 detail line the cursor is on. On a blank line or a section title they do
 nothing.
+
+`C` calls `vim.pack.update({ name }, { target = 'lockfile' })`. To revert a
+bad update using your config repo, restore `nvim-pack-lock.json` first,
+`:restart` Neovim so |vim.pack| reads the reverted lockfile, then press `C`
+on the plugin.
 
 `D` uses the snacks explorer when snacks.nvim is installed, else `:Neotree`
 when neo-tree.nvim is, else netrw's `:Explore`. With netrw disabled
@@ -831,6 +836,7 @@ actually has.
         (fetched by Resonate), and `offline = false` otherwise.
         opts: optional table:
             offline (boolean)  override the automatic offline decision
+            target ('version'|'lockfile')  passed to |vim.pack.update()|
 
     actions.checkout_plugin(name)
         Interactive git checkout for plugin.
@@ -878,7 +884,7 @@ back on the next read):
 - All lazy-loading triggers work
 - UI shows plugins from filesystem
 - Build hooks work
-- Update, uninstall and the native review (`u`, `U`, `dd`, `C`) are
+- Update, restore and uninstall (`u`, `U`, `C`, `dd`) are
   unavailable; checkout (`c`) still works, it runs git directly
 - `r` still runs `git fetch`, but lists no pending updates: the update
   targets come from vim.pack. An expanded row shows no branches or tags

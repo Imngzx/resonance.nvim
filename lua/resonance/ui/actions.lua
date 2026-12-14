@@ -392,10 +392,12 @@ function M.toggle_details()
 end
 
 ---@param names string[]
----@param opts? { offline?: boolean }
+---@param opts? { offline?: boolean, target?: 'version'|'lockfile' }
 function M.update_plugins(names, opts)
   if #names == 0 or st.state.updating then return end
 
+  local target = opts and opts.target or nil
+  local is_restore = target == 'lockfile'
   local pack = utils.get_pack()
   if pack and pack.update then
     local offline
@@ -415,14 +417,21 @@ function M.update_plugins(names, opts)
     end
 
     st.state.updating = true
-    utils.notify('Updating ' .. table_concat(names, ', ') .. '...', vim_log_levels.INFO)
+    if is_restore then
+      utils.notify('Restoring ' .. table_concat(names, ', ') .. ' to lockfile...', vim_log_levels.INFO)
+    else
+      utils.notify('Updating ' .. table_concat(names, ', ') .. '...', vim_log_levels.INFO)
+    end
 
     schedule(function()
-      local ok, err = utils.with_pack_op(pack.update, names, { force = true, offline = offline })
+      local update_opts = { force = true, offline = offline }
+      if target then update_opts.target = target end
+      local ok, err = utils.with_pack_op(pack.update, names, update_opts)
       st.state.updating = false
 
       if not ok then
-        utils.notify('Pack update failed: ' .. tostring(err), vim_log_levels.ERROR)
+        local label = is_restore and 'Pack restore failed: ' or 'Pack update failed: '
+        utils.notify(label .. tostring(err), vim_log_levels.ERROR)
       else
         for i = 1, #names do
           local n = names[i]
@@ -442,12 +451,20 @@ function M.update_plugins(names, opts)
           end
           render_mod.schedule_render()
         end
-        utils.notify('Update complete. Please restart Nvim to apply changes.', vim_log_levels.INFO)
+        if is_restore then
+          utils.notify('Restore complete. Please restart Nvim to apply changes.', vim_log_levels.INFO)
+        else
+          utils.notify('Update complete. Please restart Nvim to apply changes.', vim_log_levels.INFO)
+        end
       end
     end)
   else
     -- It used to say "Triggering plugin update" and then do nothing.
-    utils.notify('Updating needs vim.pack; nothing was updated', vim_log_levels.WARN)
+    if is_restore then
+      utils.notify('Restoring needs vim.pack; nothing was restored', vim_log_levels.WARN)
+    else
+      utils.notify('Updating needs vim.pack; nothing was updated', vim_log_levels.WARN)
+    end
   end
 end
 

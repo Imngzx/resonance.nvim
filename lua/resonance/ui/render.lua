@@ -68,7 +68,7 @@ local BUTTONS = {
   { 'update_all', 'Update All', 'ResoBtnUpdateAllKey', 'ResoBtnUpdateAllText' },
   { 'uninstall', 'Uninstall', 'ResoBtnUninstallKey', 'ResoBtnUninstallText' },
   { 'checkout', 'Checkout', 'ResoBtnCheckoutKey', 'ResoBtnCheckoutText' },
-  { 'review', 'Review', 'ResoBtnReviewKey', 'ResoBtnReviewText' },
+  { 'restore', 'Restore', 'ResoBtnRestoreKey', 'ResoBtnRestoreText' },
   { 'skip', 'Skip', 'ResoBtnSkipKey', 'ResoBtnSkipText' },
   { 'search', 'Search', 'ResoBtnSearchKey', 'ResoBtnSearchText' },
   { 'open_dir', 'Dir', 'ResoBtnDirKey', 'ResoBtnDirText' },

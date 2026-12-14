@@ -498,7 +498,7 @@ fire `VeryLazy` themselves; delete the call from your config.
 - `A` : Check Dependency Graph (DAG) and Event Replay.
 - `s` : Skip plugin update.
 - `D` : Open plugin directory (snacks explorer / neo-tree / netrw).
-- `C` : Open vim.pack's own update review (offline).
+- `C` : Restore plugin under cursor to its `nvim-pack-lock.json` revision.
 
 All panel keybindings can be customized or disabled via `ui.keys` in `setup()` (`:h resonance-ui-keys`).
 - `q` / Esc : Quit.

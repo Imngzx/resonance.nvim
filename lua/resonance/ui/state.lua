@@ -55,7 +55,7 @@ end
 ---@field uninstall? ResonanceUIKey Uninstall plugin at cursor (default: `'dd'`)
 ---@field search? ResonanceUIKey Search plugin sources (default: `'S'`)
 ---@field open_dir? ResonanceUIKey Open pack directory (default: `'D'`)
----@field review? ResonanceUIKey Open native vim.pack update review (default: `'C'`)
+---@field restore? ResonanceUIKey Restore plugin at cursor to lockfile (default: `'C'`)
 ---@field checkout? ResonanceUIKey Checkout branch/tag/commit for plugin at cursor (default: `'c'`)
 ---@field dag? ResonanceUIKey Toggle DAG view (default: `'A'`)
 
@@ -70,7 +70,7 @@ M.DEFAULT_KEYS = {
   uninstall = 'dd',
   search = 'S',
   open_dir = 'D',
-  review = 'C',
+  restore = 'C',
   checkout = 'c',
   dag = 'A',
 }
@@ -231,8 +231,8 @@ function M.init_hls()
   nvim_set_hl(0, 'ResoBtnCheckoutKey', { fg = sp.fg, bg = cl.bg, default = true, bold = true })
   nvim_set_hl(0, 'ResoBtnCheckoutText', { fg = sp.fg, bg = cl.bg, default = true, bold = true })
 
-  nvim_set_hl(0, 'ResoBtnReviewKey', { fg = hi.fg, bg = cl.bg, default = true, bold = true })
-  nvim_set_hl(0, 'ResoBtnReviewText', { fg = hi.fg, bg = cl.bg, default = true, bold = true })
+  nvim_set_hl(0, 'ResoBtnRestoreKey', { fg = hi.fg, bg = cl.bg, default = true, bold = true })
+  nvim_set_hl(0, 'ResoBtnRestoreText', { fg = hi.fg, bg = cl.bg, default = true, bold = true })
 
   nvim_set_hl(0, 'ResoBtnUninstallKey', { fg = er.fg, bg = cl.bg, default = true, bold = true })
   nvim_set_hl(0, 'ResoBtnUninstallText', { fg = er.fg, bg = cl.bg, default = true, bold = true })

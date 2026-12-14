@@ -181,15 +181,10 @@ local function bind_keys(win_close_fn)
       vim_cmd('edit ' .. escaped)
     end
   end, 'Open Dir')
-  map('review', function()
-    local pack = utils.get_pack()
-    if pack and pack.update then
-      win_close_fn()
-      pack.update(nil, { offline = true })
-    else
-      utils.notify('Native vim.pack is not available.', vim_log_levels.WARN)
-    end
-  end, 'Native Update Review')
+  map('restore', function()
+    local name = st.plugin_at_cursor()
+    if name then actions.update_plugins({ name }, { target = 'lockfile' }) end
+  end, 'Restore Plugin to Lockfile')
   map('checkout', function()
     local name = st.plugin_at_cursor()
     if name then actions.checkout_plugin(name) end

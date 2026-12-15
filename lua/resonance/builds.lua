@@ -406,6 +406,40 @@ function M.wait(name, timeout_ms)
   end
 end
 
+--- Cancel a pending or running build and reset its state.
+---
+--- Closes any armed hard-timeout timer, clears the build entry so a fresh
+--- build can start immediately, and notifies waiting callbacks that the
+--- build was cancelled.
+---@param name string
+---@param reason? string
+---@return boolean cancelled true if a pending or running build was cancelled
+function M.cancel(name, reason)
+  local b = builds[name]
+  if not b or (b.state ~= 'pending' and b.state ~= 'running') then
+    return false
+  end
+  if b.hard_timeout then
+    close_timer(b.hard_timeout)
+    b.hard_timeout = nil
+  end
+  builds[name] = nil
+
+  local list = waiters[name]
+  waiters[name] = nil
+  if list then
+    local err = reason or 'build cancelled'
+    for i = 1, #list do
+      local ok_call, call_err = pcall(list[i], false, err)
+      if not ok_call then
+        notify('Build callback error for ' .. name .. ': ' .. tostring(call_err),
+          vim_log_levels.ERROR)
+      end
+    end
+  end
+  return true
+end
+
 --- Forget a build's state.
 ---
 --- The state of a finished build is not needed any more, and keeping it

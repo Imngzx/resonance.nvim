@@ -340,6 +340,41 @@ test.run_suite('resonance.builds', {
       builds.forget(name)
     end,
   },
+
+  {
+    name = 'cancel: resets pending or running state, disarms timeout, and settles waiters',
+    fn = function()
+      local name = fresh_name('cancel')
+      test.assert_false(builds.cancel(name), 'cancel on unknown plugin returned true')
+
+      builds.start(name)
+      local timeout_fired = false
+      builds.arm_hard_timeout(name, function() timeout_fired = true end, 80)
+
+      local waiter_ok, waiter_err = nil, nil
+      builds.on_complete(name, function(ok, err)
+        waiter_ok = ok
+        waiter_err = err
+      end)
+
+      test.assert_true(builds.cancel(name, 'cancelled for update'))
+      test.assert_nil(builds.status(name), 'cancelled build still had status')
+      test.assert_false(builds.is_building(name), 'cancelled build still reported building')
+      test.assert_false(waiter_ok, 'waiter did not receive ok=false')
+      test.assert_eq(waiter_err, 'cancelled for update')
+
+      -- Hard timeout timer must have been stopped and closed.
+      vim.wait(150)
+      test.assert_false(timeout_fired, 'hard timeout still fired after cancel')
+
+      -- Cancelling a finished build is a no-op.
+      builds.start(name)
+      builds.finish(name, true, nil)
+      test.assert_false(builds.cancel(name), 'cancel on finished build returned true')
+      test.assert_eq(builds.status(name).state, 'ok')
+      builds.forget(name)
+    end,
+  },
 })
 
 test.print_summary()

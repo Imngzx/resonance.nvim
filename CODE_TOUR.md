@@ -327,6 +327,10 @@ called:
   this session,
 - on `PackChanged` with kind `install` or `update`. An `install` deletes
   the marker first, so it always builds. A `delete` only removes the marker.
+- `PackChangedPre` (`update` or `delete`) cancels any pending or running
+  build for that plugin first, so `vim.pack` never mutates or deletes a
+  directory while a build is writing into it, and a subsequent `PackChanged`
+  starts a fresh build cleanly.
 
 **What is a build?**
 

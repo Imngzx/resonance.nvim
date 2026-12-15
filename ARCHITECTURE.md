@@ -161,7 +161,13 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
   the plugin's own directory.
 - **When a build runs:** `check_and_build` runs at load and on
   `PackChanged` (`install` and `update`). It builds when the commit differs
-  from the marker. Uninstalling a plugin from the panel deletes its marker.
+  from the marker. `PackChangedPre` (`update` and `delete`) cancels any
+  pending or running build for that plugin cleanly (killing the child
+  process, closing async tasks, releasing the lock, closing progress
+  accounting, settling waiters without a failure toast, and resetting
+  build state) before `vim.pack` mutates or deletes the directory.
+  Uninstalling a plugin from the panel or via `PackChanged` (`delete`)
+  deletes its marker.
 - **State:** a build goes `pending → running → ok | failed`. Only the exit
   code decides the result, and the stdout/stderr tail is kept.
 - **Timeouts:** the hard timeout kills a build at 10 min

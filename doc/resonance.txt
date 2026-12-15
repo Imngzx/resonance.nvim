@@ -295,7 +295,12 @@ and `vim.async.await()`:
 Build runs automatically:
 - On install (via PackChanged event). An install always builds, even if a
   marker from an earlier install is left over.
-- On update (when git hash changes)
+- On update (when git hash changes). If a build is still pending or running
+  when an update or delete starts, PackChangedPre cancels it cleanly (kills
+  the child process, releases the lock, settles waiters without a false
+  failure notification, and skips writing a marker) so vim.pack does not
+  mutate or remove the directory out from under it and PackChanged can
+  start a fresh build.
 - Deleting a plugin (the UI's `dd`, |vim.pack.del()| or :packdel) removes
   its marker, so a reinstall builds again.
 - Hash cached in the build marker to avoid rebuilds. The markers live in
@@ -755,6 +760,11 @@ actually has.
     builds.on_complete(name, fn)
         Call fn(ok, err) once when the build settles. The callback runs
         immediately if the build has already settled.
+
+    builds.cancel(name, [reason])
+        Cancel a pending or running build, disarm its hard timeout, clear
+        its state so a fresh build can start immediately, and settle any
+        waiting callbacks. Returns true if a build was cancelled.
 
     builds.forget(name)
         Drop a finished build's state.

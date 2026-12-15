@@ -1513,6 +1513,383 @@ test.run_suite('resonance.loader.build', {
       if not ok then error(err, 0) end
     end,
   },
+
+  {
+    name = 'PackChangedPre: no-op when plugin has no pending or running build',
+    fn = function()
+      local builds = require('resonance.builds')
+      local name = ('pre-noop-%.0f'):format(uv.hrtime())
+      build.setup_packchanged_autocmd(function() return nil end)
+
+      local notices = h.with_capture(function()
+        vim.api.nvim_exec_autocmds('PackChangedPre', {
+          data = { kind = 'update', spec = { name = name }, path = '/tmp/nonexistent' },
+        })
+        vim.api.nvim_exec_autocmds('PackChangedPre', {
+          data = { kind = 'delete', spec = { name = name }, path = '/tmp/nonexistent' },
+        })
+        vim.wait(50)
+      end)
+      test.assert_eq(#notices, 0, 'PackChangedPre emitted notices when not building: ' .. vim.inspect(notices))
+      test.assert_nil(builds.status(name))
+
+      -- Already finished build is not disturbed by PackChangedPre.
+      builds.start(name)
+      builds.finish(name, true, nil)
+      vim.api.nvim_exec_autocmds('PackChangedPre', {
+        data = { kind = 'update', spec = { name = name }, path = '/tmp/nonexistent' },
+      })
+      test.assert_eq(builds.status(name).state, 'ok')
+      builds.forget(name)
+    end,
+  },
+
+  {
+    name = 'PackChangedPre: update cancels running build cleanly and PackChanged starts a fresh build',
+    fn = function()
+      local builds = require('resonance.builds')
+      local dir = make_git_repo()
+      local name = ('pre-update-%.0f'):format(uv.hrtime())
+      local artifact = dir .. '/FRESH_BUILT'
+      build._reset_batch()
+      build.configure({ progress = true })
+      build.setup_packchanged_autocmd(function(n)
+        if n == name then return dir end
+        return nil
+      end)
+
+      local progress = {}
+      local aug = vim.api.nvim_create_augroup('TestPreUpdateProgress', { clear = true })
+      vim.api.nvim_create_autocmd('Progress', {
+        group = aug,
+        callback = function(ev)
+          if ev.data and ev.data.source == 'resonance' then
+            progress[#progress + 1] = ev.data
+          end
+        end,
+      })
+
+      local old_pid = nil
+      local ok, err = pcall(function()
+        local waiter_ok, waiter_err = nil, nil
+        local done1_ok, done1_err = nil, nil
+        build.build_hooks[name] = 'sleep 30'
+
+        local notices = h.with_capture(function()
+          build.run_build(name, dir, 'sleep 30', 'old-hash', function(res_ok, res_err)
+            done1_ok = res_ok
+            done1_err = res_err
+          end)
+          builds.on_complete(name, function(res_ok, res_err)
+            waiter_ok = res_ok
+            waiter_err = res_err
+          end)
+
+          local started = vim.wait(2000, function()
+            local st = builds.status(name)
+            return st and st.state == 'running' and st.pid ~= nil
+          end, 20)
+          test.assert_true(started, 'initial build did not spawn a child process')
+          old_pid = builds.status(name).pid
+          test.assert_true(builds.holds_lock(name), 'initial build did not hold lock')
+
+          -- Fire PackChangedPre (update): must cancel cleanly before vim.pack mutates dir.
+          vim.api.nvim_exec_autocmds('PackChangedPre', {
+            data = { kind = 'update', spec = { name = name }, path = dir },
+          })
+
+          -- State, lock, and waiters must settle immediately.
+          test.assert_false(builds.is_building(name), 'build still reported building after PackChangedPre')
+          test.assert_nil(builds.status(name), 'build status was not reset after PackChangedPre')
+          test.assert_false(builds.holds_lock(name), 'lock was not released on PackChangedPre update')
+          test.assert_false(waiter_ok, 'waiter did not settle on PackChangedPre update')
+          test.assert_true(tostring(waiter_err):find('cancelled', 1, true) ~= nil,
+            'unexpected waiter error: ' .. tostring(waiter_err))
+          test.assert_false(done1_ok, 'on_done did not settle on PackChangedPre update')
+          test.assert_true(tostring(done1_err):find('cancelled', 1, true) ~= nil,
+            'unexpected on_done error: ' .. tostring(done1_err))
+
+          -- Child process must be terminated.
+          local dead = vim.wait(3000, function()
+            return not builds.pid_is_alive(old_pid)
+          end, 20)
+          test.assert_true(dead, 'cancelled child process (pid=' .. tostring(old_pid) .. ') stayed alive')
+
+          -- Drain scheduled callbacks to check notifications and progress.
+          vim.wait(100)
+        end)
+
+        -- No false "Build failed" notification, and no build marker written.
+        for i = 1, #notices do
+          test.assert_true(tostring(notices[i].msg):find('Build failed', 1, true) == nil,
+            'false failure notification emitted on cancel: ' .. tostring(notices[i].msg))
+        end
+        test.assert_nil(uv.fs_stat(marker_path(name)),
+          'cancelled build wrote a build marker')
+
+        -- Progress batch must have closed cleanly without reporting failed.
+        test.assert_true(#progress >= 2, 'expected running and closed progress events')
+        local last_prog = progress[#progress]
+        test.assert_eq(last_prog.status, 'success',
+          'progress did not close cleanly on cancel: ' .. vim.inspect(last_prog))
+
+        -- Simulate vim.pack updating the repo to a new commit, then firing PackChanged (update).
+        vim.fn.writefile({ 'v2' }, dir .. '/file.txt')
+        vim.fn.system({ 'git', '-C', dir, 'add', '-A' })
+        vim.fn.system({
+          'git', '-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+          'commit', '-q', '-m', 'update',
+        })
+        local new_hash = require('resonance.utils').get_local_hash(dir)
+        test.assert_not_nil(new_hash)
+
+        build.build_hooks[name] = 'touch ' .. vim.fn.shellescape(artifact)
+        vim.api.nvim_exec_autocmds('PackChanged', {
+          data = { kind = 'update', spec = { name = name }, path = dir },
+        })
+
+        local rebuilt = vim.wait(3000, function()
+          local st = builds.status(name)
+          return st and st.state == 'ok' and uv.fs_stat(artifact) ~= nil
+        end, 20)
+        test.assert_true(rebuilt, 'PackChanged (update) did not run a fresh build after cancellation')
+
+        local fd = uv.fs_open(marker_path(name), 'r', 438)
+        test.assert_not_nil(fd, 'fresh build did not write its marker')
+        local stat = uv.fs_fstat(fd)
+        local content = uv.fs_read(fd, stat.size, 0)
+        uv.fs_close(fd)
+        test.assert_eq(content, new_hash, 'marker did not record the updated commit hash')
+      end)
+
+      pcall(vim.api.nvim_del_augroup_by_id, aug)
+      if old_pid and builds.pid_is_alive(old_pid) then pcall(uv.kill, old_pid, 9) end
+      build.build_hooks[name] = nil
+      if builds.holds_lock(name) then builds.release_lock(name) end
+      builds.forget(name)
+      clear_marker(name)
+      vim.fn.delete(dir, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
+
+  {
+    name = 'PackChangedPre: delete cancels running build, releases lock, settles waiters, writes no marker',
+    fn = function()
+      local builds = require('resonance.builds')
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, 'p')
+      local name = ('pre-delete-%.0f'):format(uv.hrtime())
+      build._reset_batch()
+      build.configure({ progress = true })
+      build.setup_packchanged_autocmd(function() return dir end)
+
+      local progress = {}
+      local aug = vim.api.nvim_create_augroup('TestPreDeleteProgress', { clear = true })
+      vim.api.nvim_create_autocmd('Progress', {
+        group = aug,
+        callback = function(ev)
+          if ev.data and ev.data.source == 'resonance' then
+            progress[#progress + 1] = ev.data
+          end
+        end,
+      })
+
+      local pid = nil
+      local ok, err = pcall(function()
+        local waiter_ok, waiter_err = nil, nil
+        local notices = h.with_capture(function()
+          build.run_build(name, dir, 'sleep 30', 'del-hash')
+          builds.on_complete(name, function(res_ok, res_err)
+            waiter_ok = res_ok
+            waiter_err = res_err
+          end)
+
+          local started = vim.wait(2000, function()
+            local st = builds.status(name)
+            return st and st.state == 'running' and st.pid ~= nil
+          end, 20)
+          test.assert_true(started, 'build did not start')
+          pid = builds.status(name).pid
+          test.assert_true(builds.holds_lock(name), 'build did not hold lock')
+
+          vim.api.nvim_exec_autocmds('PackChangedPre', {
+            data = { kind = 'delete', spec = { name = name }, path = dir },
+          })
+
+          test.assert_false(builds.is_building(name), 'build still building after delete cancel')
+          test.assert_nil(builds.status(name), 'build status not reset after delete cancel')
+          test.assert_false(builds.holds_lock(name), 'lock was not released on PackChangedPre delete')
+          test.assert_false(waiter_ok, 'waiter did not settle on PackChangedPre delete')
+          test.assert_true(tostring(waiter_err):find('delete', 1, true) ~= nil,
+            'unexpected waiter error: ' .. tostring(waiter_err))
+
+          local dead = vim.wait(3000, function()
+            return not builds.pid_is_alive(pid)
+          end, 20)
+          test.assert_true(dead, 'child process stayed alive after PackChangedPre delete')
+          vim.wait(100)
+        end)
+
+        for i = 1, #notices do
+          test.assert_true(tostring(notices[i].msg):find('Build failed', 1, true) == nil,
+            'false failure notification emitted on delete cancel: ' .. tostring(notices[i].msg))
+        end
+        test.assert_nil(uv.fs_stat(marker_path(name)),
+          'cancelled build wrote a marker on delete')
+        test.assert_true(#progress >= 2, 'expected running and closed progress events')
+        test.assert_eq(progress[#progress].status, 'success',
+          'progress did not close cleanly on delete cancel')
+      end)
+
+      pcall(vim.api.nvim_del_augroup_by_id, aug)
+      if pid and builds.pid_is_alive(pid) then pcall(uv.kill, pid, 9) end
+      if builds.holds_lock(name) then builds.release_lock(name) end
+      builds.forget(name)
+      clear_marker(name)
+      vim.fn.delete(dir, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
+
+  {
+    name = 'PackChangedPre: cancels pending, semaphore-queued, and async-task builds cleanly',
+    fn = function()
+      local builds = require('resonance.builds')
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, 'p')
+      local name_pending = ('pre-pending-%.0f'):format(uv.hrtime())
+      local name_slot1 = ('pre-slot1-%.0f'):format(uv.hrtime())
+      local name_queued = ('pre-queued-%.0f'):format(uv.hrtime())
+      local name_task = ('pre-task-%.0f'):format(uv.hrtime())
+      local pending_artifact = dir .. '/PENDING_RAN'
+      local queued_artifact = dir .. '/QUEUED_RAN'
+
+      build._reset_batch()
+      build.setup_packchanged_autocmd(function() return dir end)
+
+      local ok, err = pcall(function()
+        -- Case 1: Pending build (cancelled synchronously before vim.schedule runs).
+        local pending_ok, pending_err = nil, nil
+        local notices1 = h.with_capture(function()
+          build.run_build(name_pending, dir, 'touch ' .. vim.fn.shellescape(pending_artifact), 'h1',
+            function(res_ok, res_err)
+              pending_ok = res_ok
+              pending_err = res_err
+            end)
+          test.assert_eq(builds.status(name_pending).state, 'pending')
+
+          vim.api.nvim_exec_autocmds('PackChangedPre', {
+            data = { kind = 'update', spec = { name = name_pending }, path = dir },
+          })
+          test.assert_nil(builds.status(name_pending), 'pending build status was not reset')
+          test.assert_false(pending_ok, 'pending build on_done did not settle')
+          test.assert_true(tostring(pending_err):find('cancelled', 1, true) ~= nil)
+
+          -- Drain event loop: the scheduled closure must not spawn the build.
+          vim.wait(250)
+        end)
+        test.assert_nil(uv.fs_stat(pending_artifact),
+          'cancelled pending build still ran after vim.schedule')
+        test.assert_nil(uv.fs_stat(marker_path(name_pending)))
+        for i = 1, #notices1 do
+          test.assert_true(tostring(notices1[i].msg):find('Build failed', 1, true) == nil,
+            'false failure notification for cancelled pending build')
+        end
+
+        -- Case 2: Queued behind concurrency semaphore.
+        build.configure({ concurrency = 1, progress = true })
+        build._reset_batch()
+        local progress = {}
+        local aug = vim.api.nvim_create_augroup('TestPreQueuedProgress', { clear = true })
+        vim.api.nvim_create_autocmd('Progress', {
+          group = aug,
+          callback = function(ev)
+            if ev.data and ev.data.source == 'resonance' then
+              progress[#progress + 1] = ev.data
+            end
+          end,
+        })
+
+        local slot1_ok = nil
+        local queued_ok = nil
+        local notices2 = h.with_capture(function()
+          build.run_build(name_slot1, dir, 'sleep 0.35', 'h1', function(res_ok)
+            slot1_ok = res_ok
+          end)
+          build.run_build(name_queued, dir, 'touch ' .. vim.fn.shellescape(queued_artifact), 'h1',
+            function(res_ok)
+              queued_ok = res_ok
+            end)
+
+          local both_running = vim.wait(1500, function()
+            return builds.is_running(name_slot1) and builds.is_running(name_queued)
+          end, 15)
+          test.assert_true(both_running, 'slot1 and queued builds did not reach running state')
+          test.assert_true(builds.holds_lock(name_queued), 'queued build did not hold lock')
+
+          vim.api.nvim_exec_autocmds('PackChangedPre', {
+            data = { kind = 'delete', spec = { name = name_queued }, path = dir },
+          })
+          test.assert_false(queued_ok, 'queued build did not settle on cancel')
+          test.assert_false(builds.holds_lock(name_queued), 'queued build leaked lock on cancel')
+          test.assert_nil(builds.status(name_queued))
+
+          local slot1_done = vim.wait(2000, function() return slot1_ok ~= nil end, 20)
+          test.assert_true(slot1_done and slot1_ok, 'slot1 build did not succeed')
+          vim.wait(100)
+        end)
+        pcall(vim.api.nvim_del_augroup_by_id, aug)
+
+        test.assert_nil(uv.fs_stat(queued_artifact),
+          'cancelled queued build still spawned its command after slot freed')
+        test.assert_nil(uv.fs_stat(marker_path(name_queued)))
+        for i = 1, #notices2 do
+          test.assert_true(tostring(notices2[i].msg):find('Build failed', 1, true) == nil,
+            'false failure notification for cancelled queued build')
+        end
+        test.assert_true(#progress >= 2)
+        test.assert_eq(progress[#progress].status, 'success',
+          'progress batch did not close cleanly after queued build cancel')
+
+        -- Case 3: Lua hook returning a vim.async.Task is closed cleanly.
+        local task_closed = false
+        local task_done_ok = nil
+        build.run_build(name_task, dir, function()
+          return vim.async.run(function()
+            vim.async.pawait(1, function()
+              return { close = function() task_closed = true end }
+            end)
+          end)
+        end, 'h1', function(res_ok)
+          task_done_ok = res_ok
+        end)
+        local task_running = vim.wait(1500, function()
+          return builds.is_running(name_task)
+        end, 15)
+        test.assert_true(task_running, 'async task build did not start')
+
+        vim.api.nvim_exec_autocmds('PackChangedPre', {
+          data = { kind = 'update', spec = { name = name_task }, path = dir },
+        })
+        test.assert_true(task_closed, 'inner vim.async.Task was not closed on PackChangedPre')
+        test.assert_false(task_done_ok, 'async task build did not settle on cancel')
+        test.assert_false(builds.holds_lock(name_task), 'async task build leaked lock on cancel')
+        test.assert_nil(builds.status(name_task))
+      end)
+
+      build.configure({})
+      local cleanup = { name_pending, name_slot1, name_queued, name_task }
+      for i = 1, #cleanup do
+        local n = cleanup[i]
+        if builds.holds_lock(n) then builds.release_lock(n) end
+        builds.forget(n)
+        clear_marker(n)
+      end
+      vim.fn.delete(dir, 'rf')
+      if not ok then error(err, 0) end
+    end,
+  },
 })
 
 test.print_summary()

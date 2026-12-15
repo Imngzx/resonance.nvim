@@ -33,6 +33,9 @@ local build_semaphore = nil
 -- its PID. The SystemObj is what carries both.
 local running_objects = {}
 
+-- Cancellation callbacks for pending or running builds, keyed by plugin name.
+local cancel_handlers = {}
+
 -- How often a build waiting on another session's lock checks it again.
 M.LOCK_POLL_MS = 500
 
@@ -342,13 +345,33 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
   local lock_owned = false
   local lock_kept = false
   local running_task = nil
+  local build_run = nil
   local timeout_msg = nil
+  local cancel
+
+  local function kill_running(target_name)
+    if killed then return end
+    local handle = running_objects[target_name]
+    if not handle then return end
+    killed = true
+    -- SystemObj:close() sends SIGTERM, escalates to SIGKILL after 2s,
+    -- and closes output pipes on exit so grandchildren inheriting stdio
+    -- cannot prevent on_exit from firing and releasing the lock.
+    if type(handle.close) == 'function' then
+      pcall(function() handle:close() end)
+    else
+      pcall(function() handle:kill(15) end)
+    end
+  end
 
   ---@param quiet? boolean settle without a notification
   ---@param keep_lock? boolean keep the cross-session lock until the killed child exits
   local function finish(ok, err, output_tail, quiet, keep_lock)
     if settled then return end
     settled = true
+    if cancel_handlers[name] == cancel then
+      cancel_handlers[name] = nil
+    end
 
     -- The verdict is the exit code, and nothing else.
     --
@@ -377,6 +400,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
     end
     running_objects[name] = nil
     running_task = nil
+    build_run = nil
 
     -- `started` is false for a build that never got past builds.start():
     -- it sent no running message, so there is nothing to close.
@@ -415,8 +439,52 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
     if on_done then on_done(ok, err) end
   end
 
+  ---@param reason? string
+  ---@return boolean
+  cancel = function(reason)
+    if settled then return false end
+    settled = true
+    if cancel_handlers[name] == cancel then
+      cancel_handlers[name] = nil
+    end
+
+    if running_objects[name] then
+      kill_running(name)
+      running_objects[name] = nil
+    end
+    if running_task then
+      local task = running_task
+      running_task = nil
+      if type(task.close) == 'function' then
+        pcall(task.close, task)
+      end
+    end
+    if build_run then
+      local run = build_run
+      build_run = nil
+      pcall(run.close, run)
+    end
+
+    builds.disarm_hard_timeout(name)
+    if lock_owned then
+      if builds.holds_lock(name) then
+        builds.release_lock(name)
+      end
+      lock_owned = false
+    end
+
+    -- Close our slot in the progress batch without marking the batch failed.
+    if started then batch_settle(true) end
+
+    local err = reason or 'build cancelled'
+    builds.cancel(name, err)
+    if on_done then on_done(false, err) end
+    return true
+  end
+  cancel_handlers[name] = cancel
+
   schedule(function()
-    local build_run
+    if settled then return end
     build_run = get_async().run('resonance_build:' .. name, function()
       -- The build is marked as running before the command starts, so a
       -- second check_and_build() in the same tick sees it and does not
@@ -446,10 +514,12 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         local async = get_async()
         local deadline = uv.hrtime() + builds.HARD_TIMEOUT_MS * 1e6
         while not locked do
+          if settled then return end
           if uv.hrtime() >= deadline then
             error('another Neovim session is still building ' .. name, 0)
           end
           async.sleep(M.LOCK_POLL_MS)
+          if settled then return end
           locked = builds.acquire_lock(name, nil)
         end
         lock_owned = true
@@ -466,20 +536,6 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       -- runs for ten minutes is stuck, not slow.
       timeout_msg = 'the build timed out after ' ..
         tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds'
-      local function kill_running(timeout_name)
-        if killed then return end
-        local handle = running_objects[timeout_name]
-        if not handle then return end
-        killed = true
-        -- SystemObj:close() sends SIGTERM, escalates to SIGKILL after 2s,
-        -- and closes output pipes on exit so grandchildren inheriting stdio
-        -- cannot prevent on_exit from firing and releasing the lock.
-        if type(handle.close) == 'function' then
-          pcall(function() handle:close() end)
-        else
-          pcall(function() handle:kill(15) end)
-        end
-      end
       builds.arm_hard_timeout(name, function(timeout_name)
         timed_out = true
         if running_objects[timeout_name] then
@@ -530,6 +586,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             running_task = result
             local ok, err = result:await()
             if running_task == result then running_task = nil end
+            if settled then return end
             if timed_out then
               finish(false, timeout_msg)
               return
@@ -550,6 +607,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             running_task = result
             get_async().await(result)
             if running_task == result then running_task = nil end
+            if settled then return end
             if timed_out then
               finish(false, timeout_msg)
               return
@@ -710,14 +768,50 @@ function M.wait_for_build(name, timeout_ms)
   return builds.wait(name, timeout_ms)
 end
 
--- Setup PackChanged autocmd for automatic builds
+--- Cancel a pending or running build for a plugin.
+---
+--- Safe to call when no build is in flight (returns false with zero overhead).
+---@param name string
+---@param reason? string
+---@return boolean cancelled
+function M.cancel_build(name, reason)
+  if not builds.is_building(name) then return false end
+  local handler = cancel_handlers[name]
+  if handler then
+    return handler(reason)
+  end
+  return builds.cancel(name, reason)
+end
+
+-- Setup PackChangedPre and PackChanged autocmds for automatic builds
 ---@param get_plugin_dir function
 function M.setup_packchanged_autocmd(get_plugin_dir)
   local api = vim.api
   local create_autocmd = api.nvim_create_autocmd
+  local group = api.nvim_create_augroup('ResonanceBuilder', { clear = true })
+
+  -- Cancel any in-flight build before vim.pack mutates or deletes the plugin
+  -- directory so the old build does not race with git checkout/delete and a
+  -- fresh build can start on PackChanged.
+  create_autocmd('PackChangedPre', {
+    group = group,
+    callback = function(args)
+      local data = args.data
+      if not data then return end
+      local kind = data.kind
+      if kind ~= 'update' and kind ~= 'delete' then return end
+
+      local spec = data.spec
+      if not spec or not spec.name then return end
+      local name = spec.name
+
+      if not builds.is_building(name) then return end
+      M.cancel_build(name, 'build cancelled before ' .. kind)
+    end,
+  })
 
   create_autocmd('PackChanged', {
-    group = api.nvim_create_augroup('ResonanceBuilder', { clear = true }),
+    group = group,
     callback = function(args)
       local data = args.data
       if not data then return end

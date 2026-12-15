@@ -408,9 +408,10 @@ Keys (`bind_keys`, `ui/init.lua`, customizable via `ui.keys`):
 | `s` | Hide a pending update from the list. | `ui/init.lua` |
 | `c` | Ask for a branch/tag/commit and run `git checkout`. | `actions.checkout_plugin` |
 | `dd` | `vim.pack.del`, then delete the build marker. | `actions.uninstall_plugin` |
+| `X` | Remove unused/orphaned plugins (`vim.pack.del` + clear build markers). | `actions.clean_orphans` |
 | `A` | Dependency view. This is the one place the panel requires the loader. | `state.refresh_dag_data` |
 | `S` / `D` | Grep / browse the pack directory. | `ui/init.lua` |
-| `C` | vim.pack's own update review, offline. | `ui/init.lua` |
+| `C` | Restore plugin at cursor to its lockfile revision. | `ui/init.lua` |
 | `q`, `<Esc>` | Close. | |
 
 **Resonate (`r`)** in three steps:
@@ -467,7 +468,7 @@ notification.
 - Plugins are found by scanning `site/pack/*/{opt,start}/*` on disk.
 - Triggers, loading and build hooks still work. Nothing is installed:
   the plugin must already be on disk.
-- In the panel, `u`, `U`, `dd` and `C` are unavailable. `r` still fetches
+- In the panel, `u`, `U`, `dd`, `X` and `C` are unavailable. `r` still fetches
   but cannot list updates, and expanded rows show no branches or tags.
   `c` (checkout) works, because it calls git directly.
 

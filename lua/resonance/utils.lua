@@ -2,6 +2,7 @@ local M = {}
 
 local pcall = pcall
 local type = type
+local pairs = pairs
 local string_match = string.match
 local string_find = string.find
 local string_sub = string.sub
@@ -297,6 +298,17 @@ local function normalize_descriptor(d)
   return d
 end
 
+local function apply_outer_pattern(out, pattern)
+  if type(pattern) ~= 'string' and type(pattern) ~= 'table' then return end
+  for i = 1, #out do
+    -- A copy, not a write: a nested descriptor is the user's own table.
+    -- Only fill in missing patterns so a nested descriptor keeps its own.
+    if not out[i].user and out[i].pattern == nil then
+      out[i] = { event = out[i].event, pattern = pattern }
+    end
+  end
+end
+
 ---@class ResonanceEventSpec
 ---@field event string The event name.
 ---@field pattern? string The pattern, for a User event.
@@ -358,6 +370,7 @@ function M.normalize_events(event)
     for i = 1, #event do
       out[#out + 1] = normalize_descriptor(event[i])
     end
+    apply_outer_pattern(out, event.pattern)
     return out
   end
 
@@ -391,14 +404,7 @@ function M.normalize_events(event)
   -- A pattern on the list itself applies to the native events in it.
   -- Neovim accepts a list of patterns, so a table is kept as it is. A User
   -- event keeps its own pattern: that pattern is the event's name.
-  if type(event.pattern) == 'string' or type(event.pattern) == 'table' then
-    for i = 1, #out do
-      -- A copy, not a write: a nested descriptor is the user's own table.
-      if not out[i].user then
-        out[i] = { event = out[i].event, pattern = event.pattern }
-      end
-    end
-  end
+  apply_outer_pattern(out, event.pattern)
 
   return out
 end
@@ -461,7 +467,7 @@ function M.parse_trigger(config)
     -- A string, or one command spec table ({ name = 'X', opts = ... }), is
     -- a single command. parse_config wraps it, but a spec rejected by `cond`
     -- is shown before that, and an unwrapped table has no [1].
-    if type(cmds) == 'string' or (type(cmds) == 'table' and cmds[1] == nil) then
+    if type(cmds) == 'string' or (type(cmds) == 'table' and (cmds[1] == nil or cmds.opts ~= nil)) then
       cmds = { cmds }
     end
     local parts = {}
@@ -485,14 +491,34 @@ function M.parse_trigger(config)
   return nil
 end
 
+---@param t table
+---@return boolean
+local function has_string_key(t)
+  for k in pairs(t) do
+    if type(k) ~= 'number' then return true end
+  end
+  return false
+end
+
 -- Parse dependencies from config
 ---@param config table
 ---@return table[]
 function M.parse_dependencies(config)
   local deps = {}
-  if config.dependencies then
-    local dep_list = type(config.dependencies) == 'table' and config.dependencies or
-      { config.dependencies }
+  local raw_deps = config.dependencies
+  if raw_deps then
+    local dep_list
+    if type(raw_deps) == 'table' then
+      if (raw_deps[1] == nil and (raw_deps.src or raw_deps.url or raw_deps.name))
+        or (type(raw_deps[1]) == 'string' and #raw_deps == 1 and has_string_key(raw_deps))
+      then
+        dep_list = { raw_deps }
+      else
+        dep_list = raw_deps
+      end
+    else
+      dep_list = { raw_deps }
+    end
     for i = 1, #dep_list do
       local dep = M.normalize_pack_spec(dep_list[i])
       local target_url = type(dep) == 'string' and dep or (dep.src or dep[1])

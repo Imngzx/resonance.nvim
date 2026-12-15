@@ -141,7 +141,9 @@ local function record_disabled(rejected_config)
   local rejected_plugins = rejected_config.plugin
   if type(rejected_plugins) == 'string' then
     rejected_plugins = { rejected_plugins }
-  elseif type(rejected_plugins) == 'table' and rejected_plugins[1] == nil then
+  elseif type(rejected_plugins) == 'table' and rejected_plugins[1] == nil
+    and (rejected_plugins.src or rejected_plugins.url or rejected_plugins.name)
+  then
     rejected_plugins = { rejected_plugins }
   end
   local disabled_trigger = utils.parse_trigger(rejected_config) or 'none'
@@ -155,6 +157,7 @@ local function record_disabled(rejected_config)
       trigger = disabled_trigger,
       reason = 'cond',
       url = disabled_url,
+      dependencies = rejected_config.dependencies,
     }
   end
 end
@@ -314,7 +317,9 @@ function M.load(config)
   local plugins = config.plugin
   local parsed_deps = utils.parse_dependencies(config)
   local trig_str = utils.parse_trigger(config)
-  local parsed_names, pack_plugins = spec.extract_names(plugins)
+  local parsed_names, pack_plugins, valid_plugins = spec.extract_names(plugins)
+  plugins = valid_plugins
+  config.plugin = valid_plugins
 
   -- Skip specs with no plugin name so triggers never fire against nil keys/state.
   if #parsed_names == 0 then
@@ -393,7 +398,8 @@ function M.load(config)
     end
 
     if all_loaded then return true end
-    state.loaded = true
+    if state.loading then return false end
+    state.loading = true
 
     -- Snapshot trigger event groups before loading dependencies or plugins.
     local snap
@@ -403,9 +409,7 @@ function M.load(config)
 
     -- Leave failed specs unloaded so triggers can be retried later.
     local function fail_install(message)
-      if not member_loaded[1] then
-        state.loaded = false
-      end
+      state.loading = false
       leave_path(visiting_path, path_order, current_name)
       utils.notify(message, vim_log_levels.ERROR)
       return false
@@ -454,6 +458,7 @@ function M.load(config)
     clear_list(trigger_teardown_before_setup)
     clear_list(trigger_restore_before_setup)
 
+    state.loading = false
     for i = 1, #parsed_names do
       local member_state = plugin_state[parsed_names[i]]
       if not member_state then

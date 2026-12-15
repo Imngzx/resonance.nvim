@@ -29,6 +29,32 @@ function M.is_plugin_list(config)
     and not has_string_key(config)
 end
 
+---@param plugins any
+---@return any
+local function normalize_plugins(plugins)
+  if type(plugins) == 'string' then
+    return { plugins }
+  end
+  if type(plugins) == 'table' then
+    if plugins[1] == nil and (plugins.src or plugins.url or plugins.name) then
+      return { plugins }
+    elseif type(plugins[1]) == 'string' and has_string_key(plugins) then
+      -- { 'url', version = 'v1.0.0' } is one plugin with its options, not a
+      -- list of plugins: it was read as a list, and the version, name and
+      -- build were silently dropped. A list of URLs -- { 'url1', 'url2' } --
+      -- has no named fields and stays a list.
+      if #plugins == 1 then
+        return { plugins }
+      else
+        utils.notify('Plugin options such as version or name apply to one plugin. ' ..
+          "Write each plugin as its own table: { { 'url1', version = ... }, 'url2' }",
+          vim.log.levels.WARN)
+      end
+    end
+  end
+  return plugins
+end
+
 -- Parse and normalize plugin configuration
 --
 -- The caller's table is never modified. A spec is the user's own table,
@@ -79,6 +105,7 @@ function M.parse_config(config)
       ok = config.cond
     end
     if not ok then
+      config.plugin = normalize_plugins(config.plugin)
       if not (config.event or config.cmd or config.keys or config.ft) then
         if config.lazy == true then
           config.event = { { event = 'User', pattern = 'VeryLazy', user = true } }
@@ -160,31 +187,12 @@ function M.parse_config(config)
     local cmds = config.cmd
     if type(cmds) == 'string' then
       config.cmd = { cmds }
-    elseif type(cmds) == 'table' and cmds[1] == nil then
+    elseif type(cmds) == 'table' and (cmds[1] == nil or cmds.opts ~= nil) then
       config.cmd = { cmds }
     end
   end
 
-  local plugins = config.plugin
-  if type(plugins) == 'string' then
-    plugins = { plugins }
-  elseif type(plugins) == 'table' then
-    if plugins[1] == nil and (plugins.src or plugins.url or plugins.name) then
-      plugins = { plugins }
-    elseif type(plugins[1]) == 'string' and has_string_key(plugins) then
-      -- { 'url', version = 'v1.0.0' } is one plugin with its options, not a
-      -- list of plugins: it was read as a list, and the version, name and
-      -- build were silently dropped. A list of URLs -- { 'url1', 'url2' } --
-      -- has no named fields and stays a list.
-      if #plugins == 1 then
-        plugins = { plugins }
-      else
-        utils.notify('Plugin options such as version or name apply to one plugin. ' ..
-          "Write each plugin as its own table: { { 'url1', version = ... }, 'url2' }",
-          vim.log.levels.WARN)
-      end
-    end
-  end
+  local plugins = normalize_plugins(config.plugin)
   -- Copy the plugin list and each table member so internal lifecycle cleanup
   -- (such as release_setups clearing .setup/.config) never mutates tables
   -- owned by the caller.
@@ -211,20 +219,26 @@ end
 
 -- Extract plugin names from config
 ---@param plugins table[]
----@return string[], table[]
+---@return string[], table[], table[]
 function M.extract_names(plugins)
   local pack_plugins = {}
   local parsed_names = {}
+  local valid_plugins = {}
 
   for p = 1, #plugins do
     local name, _, pack_spec = utils.resolve_plugin_spec(plugins[p])
-    pack_plugins[p] = pack_spec
     if name then
-      parsed_names[#parsed_names + 1] = name
+      local idx = #parsed_names + 1
+      parsed_names[idx] = name
+      pack_plugins[idx] = pack_spec
+      valid_plugins[idx] = plugins[p]
+    else
+      utils.notify('Plugin entry has no name or URL (src, url or a URL as [1]), skipped',
+        vim.log.levels.WARN)
     end
   end
 
-  return parsed_names, pack_plugins
+  return parsed_names, pack_plugins, valid_plugins
 end
 
 return M

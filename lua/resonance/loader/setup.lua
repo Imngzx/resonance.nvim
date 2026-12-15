@@ -35,6 +35,7 @@ local reset_gen = 0
 ---@field plugins table[]
 ---@field parsed_names string[]
 ---@field deferred table|nil
+---@field ran_top_setup boolean|nil
 
 ---@param name string
 ---@return boolean
@@ -109,8 +110,9 @@ local function run_setups(ctx, member_loaded, from, upto)
           utils.notify('Setup error for ' .. parsed_names[pi] .. ': ' .. tostring(err),
             vim_log_levels.ERROR)
         end
-      elseif ctx.setup and pi == 1 then
-        -- Call top-level setup once (first member) as fallback.
+      elseif ctx.setup and not ctx.ran_top_setup then
+        -- Call top-level setup once for the first unloaded member without its own setup.
+        ctx.ran_top_setup = true
         local ok, err = pcall(ctx.setup)
         if not ok then utils.notify('Setup error: ' .. tostring(err), vim_log_levels.ERROR) end
       end
@@ -168,7 +170,12 @@ local function defer_setups_until_build(ctx, deferred, member_loaded, from, pend
   end
 
   for i = 1, #deferred do
-    builds.on_complete(parsed_names[deferred[i]], settled)
+    local bname = parsed_names[deferred[i]]
+    if builds.is_building(bname) then
+      builds.on_complete(bname, settled)
+    else
+      settled()
+    end
   end
   for i = 1, #deps do
     on_setup_complete(deps[i], settled)

@@ -36,13 +36,9 @@ function M.get_dag_data(specs, plugin_state, scanner_info, disabled_plugins)
   local all_dep_names = {}
   for _, spec in pairs(specs) do
     if spec.dependencies then
-      local dep_list = type(spec.dependencies) == 'table' and spec.dependencies or
-        { spec.dependencies }
-      for i = 1, #dep_list do
-        local dep_name = utils.resolve_plugin_spec(dep_list[i])
-        if dep_name then
-          all_dep_names[dep_name] = true
-        end
+      local parsed_deps = utils.parse_dependencies(spec)
+      for i = 1, #parsed_deps do
+        all_dep_names[parsed_deps[i].name] = true
       end
     end
   end
@@ -68,13 +64,9 @@ function M.get_dag_data(specs, plugin_state, scanner_info, disabled_plugins)
   for name, spec in pairs(specs) do
     local deps = {}
     if spec.dependencies then
-      local dep_list = type(spec.dependencies) == 'table' and spec.dependencies or
-        { spec.dependencies }
-      for i = 1, #dep_list do
-        local dep_name = utils.resolve_plugin_spec(dep_list[i])
-        if dep_name then
-          deps[#deps + 1] = dep_name
-        end
+      local parsed_deps = utils.parse_dependencies(spec)
+      for i = 1, #parsed_deps do
+        deps[#deps + 1] = parsed_deps[i].name
       end
     end
 

@@ -206,6 +206,7 @@ function M.get_info(opts)
         local is_loaded = not is_disabled and loaded_set[norm_path] or false
         local is_orphan = can_detect_orphans
           and not p.active
+          and not is_loaded
           and not specs[name]
           and not is_disabled
           and not (dep_names and dep_names[name])

@@ -406,6 +406,44 @@ test.run_suite('resonance.scanner', {
       test.assert_true(orphan_map['real-orphan'])
     end,
   },
+
+  {
+    name = 'orphan: plugin loaded via :packadd (on rtp, active=false) is never flagged',
+    fn = function()
+      local utils = require('resonance.utils')
+      local registry = require('resonance.registry')
+      local orig_pack = rawget(vim, 'pack')
+
+      -- Pick a path that is actually on runtimepath (simulating manual
+      -- `git clone` + `vim.cmd.packadd('resonance.nvim')` without vim.pack.add).
+      local rtp_paths = vim.api.nvim_list_runtime_paths()
+      local loaded_path = rtp_paths[1]
+      registry.verylazy_fired = true
+
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            { path = loaded_path, active = false, spec = { name = 'resonance.nvim' } },
+            { path = '/tmp/pack/core/opt/unloaded-orphan', active = false, spec = { name = 'unloaded-orphan' } },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local live_scanner = require('resonance.scanner')
+      local info = live_scanner.get_info()
+      utils.restore_pack(orig_pack)
+
+      local orphan_map, loaded_map = {}, {}
+      for i = 1, info.total do
+        orphan_map[info.plugins.name[i]] = info.plugins.orphan[i]
+        loaded_map[info.plugins.name[i]] = info.plugins.loaded[i]
+      end
+      test.assert_true(loaded_map['resonance.nvim'])
+      test.assert_false(orphan_map['resonance.nvim'])
+      test.assert_true(orphan_map['unloaded-orphan'])
+    end,
+  },
 })
 
 test.print_summary()

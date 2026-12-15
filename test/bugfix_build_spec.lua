@@ -276,6 +276,54 @@ test.run_suite('bugfix: build system', {
       pcall(uv.fs_unlink, rpath)
     end,
   },
+
+  {
+    name = 'bug 6: cancel_build keeps cross-session lock until killed child exits',
+    fn = function()
+      local name = fresh_name('cancel-keeps-lock')
+      local dir = make_temp_dir()
+      local lpath = lock_path(name)
+      local ready_file = dir .. '/ready'
+      local done = nil
+
+      -- Spawn a child that traps SIGTERM and waits ~300ms before exiting so
+      -- cancel_build() returns while the child is still alive.
+      local cmd = string.format(
+        "trap 'sleep 0.3; exit 0' TERM; : > %q; while :; do sleep 0.05; done",
+        ready_file
+      )
+
+      build.run_build(name, dir, cmd, 'hash-bug6', function(ok, err)
+        done = { ok = ok, err = err }
+      end)
+
+      local started = vim.wait(5000, function()
+        return uv.fs_stat(ready_file) ~= nil and builds.holds_lock(name)
+      end, 10)
+      test.assert_true(started, 'build child did not start and acquire lock')
+
+      local cancelled = build.cancel_build(name, 'cancelled before update')
+      local lock_held_immediately = builds.holds_lock(name)
+      local lock_file_present = uv.fs_stat(lpath) ~= nil
+
+      -- Lock must be released once the child actually exits.
+      local lock_released = vim.wait(5000, function()
+        return not builds.holds_lock(name) and uv.fs_stat(lpath) == nil
+      end, 20)
+
+      build.clear_build_marker(name)
+      builds.forget(name)
+      pcall(uv.fs_unlink, lpath)
+      vim.fn.delete(dir, 'rf')
+
+      test.assert_true(cancelled, 'cancel_build did not return true')
+      test.assert_not_nil(done, 'cancel_build did not invoke on_done')
+      test.assert_false(done.ok, 'cancelled build reported ok')
+      test.assert_true(lock_held_immediately, 'lock was released before killed child exited')
+      test.assert_true(lock_file_present, 'lock file was removed before killed child exited')
+      test.assert_true(lock_released, 'lock was not released after killed child exited')
+    end,
+  },
 })
 
 test.print_summary()

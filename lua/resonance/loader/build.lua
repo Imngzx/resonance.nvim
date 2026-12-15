@@ -452,7 +452,20 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       cancel_handlers[name] = nil
     end
 
-    if my_handle and running_objects[name] == my_handle then
+    local had_running_child = my_handle ~= nil and running_objects[name] == my_handle
+    builds.disarm_hard_timeout(name)
+    if lock_owned then
+      if had_running_child and builds.holds_lock(name) then
+        -- Keep the cross-session lock until the killed child exits so no
+        -- concurrent build writes into the same directory while it terminates.
+        lock_kept = true
+      elseif builds.holds_lock(name) then
+        builds.release_lock(name)
+      end
+      lock_owned = false
+    end
+
+    if had_running_child then
       kill_running(name)
       running_objects[name] = nil
     end
@@ -468,14 +481,6 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       local run = build_run
       build_run = nil
       pcall(run.close, run)
-    end
-
-    builds.disarm_hard_timeout(name)
-    if lock_owned then
-      if builds.holds_lock(name) then
-        builds.release_lock(name)
-      end
-      lock_owned = false
     end
 
     -- Close our slot in the progress batch without marking the batch failed.

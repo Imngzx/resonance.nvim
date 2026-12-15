@@ -1598,10 +1598,9 @@ test.run_suite('resonance.loader.build', {
             data = { kind = 'update', spec = { name = name }, path = dir },
           })
 
-          -- State, lock, and waiters must settle immediately.
+          -- State and waiters must settle immediately.
           test.assert_false(builds.is_building(name), 'build still reported building after PackChangedPre')
           test.assert_nil(builds.status(name), 'build status was not reset after PackChangedPre')
-          test.assert_false(builds.holds_lock(name), 'lock was not released on PackChangedPre update')
           test.assert_false(waiter_ok, 'waiter did not settle on PackChangedPre update')
           test.assert_true(tostring(waiter_err):find('cancelled', 1, true) ~= nil,
             'unexpected waiter error: ' .. tostring(waiter_err))
@@ -1609,11 +1608,11 @@ test.run_suite('resonance.loader.build', {
           test.assert_true(tostring(done1_err):find('cancelled', 1, true) ~= nil,
             'unexpected on_done error: ' .. tostring(done1_err))
 
-          -- Child process must be terminated.
+          -- Child process must be terminated and its lock released on exit.
           local dead = vim.wait(3000, function()
-            return not builds.pid_is_alive(old_pid)
+            return not builds.pid_is_alive(old_pid) and not builds.holds_lock(name)
           end, 20)
-          test.assert_true(dead, 'cancelled child process (pid=' .. tostring(old_pid) .. ') stayed alive')
+          test.assert_true(dead, 'cancelled child process (pid=' .. tostring(old_pid) .. ') stayed alive or kept lock')
 
           -- Drain scheduled callbacks to check notifications and progress.
           vim.wait(100)
@@ -1719,15 +1718,14 @@ test.run_suite('resonance.loader.build', {
 
           test.assert_false(builds.is_building(name), 'build still building after delete cancel')
           test.assert_nil(builds.status(name), 'build status not reset after delete cancel')
-          test.assert_false(builds.holds_lock(name), 'lock was not released on PackChangedPre delete')
           test.assert_false(waiter_ok, 'waiter did not settle on PackChangedPre delete')
           test.assert_true(tostring(waiter_err):find('delete', 1, true) ~= nil,
             'unexpected waiter error: ' .. tostring(waiter_err))
 
           local dead = vim.wait(3000, function()
-            return not builds.pid_is_alive(pid)
+            return not builds.pid_is_alive(pid) and not builds.holds_lock(name)
           end, 20)
-          test.assert_true(dead, 'child process stayed alive after PackChangedPre delete')
+          test.assert_true(dead, 'child process stayed alive or kept lock after PackChangedPre delete')
           vim.wait(100)
         end)
 

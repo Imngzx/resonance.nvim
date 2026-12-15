@@ -246,7 +246,7 @@ function M.open(ui_config)
     -- First pass: fast load with info=false (commits, urls, rev) ~1ms
     local pack = utils.get_pack()
     if pack then
-      local ok, packs = pcall(pack.get, nil, { offline = true, info = false })
+      local ok, packs = utils.with_pack_op(pack.get, nil, { offline = true, info = false })
       if ok and type(packs) == 'table' then
         for p = 1, #packs do
           local pk = packs[p]

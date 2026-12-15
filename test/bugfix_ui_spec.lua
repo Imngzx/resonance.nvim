@@ -676,4 +676,115 @@ test.run_suite('bugfix_ui', {
     end,
   },
 
+  {
+    name = 'render: does not call scanner.get_info() and DAG view skips startup_ms()',
+    fn = function()
+      local l = live()
+      local render = require('resonance.ui.render')
+      local buf = vim.api.nvim_create_buf(false, true)
+      local orig_get_info = l.scanner.get_info
+      local orig_startup_ms = l.resonance.startup_ms
+      local scan_calls = 0
+      local startup_calls = 0
+
+      l.scanner.get_info = function(...)
+        scan_calls = scan_calls + 1
+        return orig_get_info(...)
+      end
+      l.resonance.startup_ms = function(...)
+        startup_calls = startup_calls + 1
+        return orig_startup_ms(...)
+      end
+
+      local ok, err = pcall(function()
+        l.state._reset()
+        l.state.state.buf = buf
+        l.state.state.info = {
+          total = 1,
+          loaded = 1,
+          pack_dir = '/tmp/fake',
+          load_times = {},
+          plugins = {
+            name = { 'plug-a' },
+            type = { 'opt' },
+            path = { '/tmp/fake/opt/plug-a' },
+            loaded = { true },
+            disabled = { false },
+            orphan = { false },
+            trigger = { 'opt' },
+          },
+        }
+
+        -- List view renders without invoking scanner.get_info()
+        l.state.state.view_mode = 'list'
+        render.render()
+        test.assert_eq(scan_calls, 0, 'list render must not call scanner.get_info()')
+        test.assert_eq(startup_calls, 1, 'list render should read startup_ms() once')
+
+        -- DAG view returns early before building header or reading startup_ms()
+        startup_calls = 0
+        l.state.state.view_mode = 'dag'
+        l.state.state.dag_data = {
+          nodes = { ['plug-a'] = { name = 'plug-a', deps = {}, trigger = 'opt', loaded = true, disabled = false } },
+          edges = { ['plug-a'] = {} },
+        }
+        render.render()
+        test.assert_eq(scan_calls, 0, 'DAG render must not call scanner.get_info()')
+        test.assert_eq(startup_calls, 0, 'DAG render must not build list header or call startup_ms()')
+      end)
+
+      l.scanner.get_info = orig_get_info
+      l.resonance.startup_ms = orig_startup_ms
+      l.state._reset()
+      if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+      if not ok then error(err, 0) end
+    end,
+  },
+
+  {
+    name = 'ui.open: load_commits_async wraps pack.get in utils.with_pack_op',
+    fn = function()
+      local l = live()
+      local ui = require('resonance.ui')
+      local orig_get_pack = l.utils.get_pack
+      local busy_states = {}
+
+      l.utils.get_pack = function()
+        return {
+          get = function()
+            busy_states[#busy_states + 1] = l.utils.is_pack_busy()
+            return {}
+          end,
+        }
+      end
+
+      local ok, err = pcall(function()
+        l.state._reset()
+        ui.open({
+          border = 'rounded',
+          title = 'Test',
+          width = 0.5,
+          height = 0.5,
+          backdrop = 60,
+        })
+        -- Both scanner.get_info() and load_commits_async() call pack.get.
+        test.assert_true(#busy_states >= 2, 'expected at least 2 pack.get calls during ui.open')
+        for i = 1, #busy_states do
+          test.assert_true(busy_states[i], 'pack.get call #' .. i .. ' must run inside utils.with_pack_op')
+        end
+        test.assert_false(l.utils.is_pack_busy(), 'pack_ops_running must return to 0 after ui.open')
+      end)
+
+      if l.state.state.win and vim.api.nvim_win_is_valid(l.state.state.win) then
+        pcall(vim.api.nvim_win_close, l.state.state.win, true)
+      end
+      if l.state.state.buf and vim.api.nvim_buf_is_valid(l.state.state.buf) then
+        pcall(vim.api.nvim_buf_delete, l.state.state.buf, { force = true })
+      end
+      l.utils.get_pack = orig_get_pack
+      l.state._reset()
+      if not ok then error(err, 0) end
+    end,
+  },
+
 })

@@ -86,10 +86,10 @@ local function primary_key(val)
   return nil
 end
 
--- The startup time is latched by resonance.stats() itself, so there is
--- nothing to cache here: reading it is cheap and always current.
-local function get_stats()
-  return require('resonance').stats()
+-- Read the latched startup time directly without triggering a full
+-- scanner.get_info() scan on every render.
+local function get_startuptime()
+  return require('resonance').startup_ms()
 end
 
 -- Module-level render state (reused across calls)
@@ -256,6 +256,11 @@ local function build_dag_content()
 end
 
 local function build_content()
+  -- DAG view mode (checked first because build_dag_content() resets render state)
+  if st.state.view_mode == 'dag' then
+    return build_dag_content()
+  end
+
   reset_render_state()
   local icons = st.state.icons or st.DEFAULT_ICONS
 
@@ -281,17 +286,12 @@ local function build_content()
   end
   nl(); nl()
 
-  local stats = get_stats()
-  if stats.startuptime > 0 then
+  local startuptime = get_startuptime()
+  if startuptime > 0 then
     add('  Startuptime: ', 'Title')
-    add(string_format('%.2f ms', stats.startuptime), 'WarningMsg')
+    add(string_format('%.2f ms', startuptime), 'WarningMsg')
     add(' (Till UIEnter/Dashboard)', 'Comment')
     nl(); nl()
-  end
-
-  -- DAG view mode
-  if st.state.view_mode == 'dag' then
-    return build_dag_content()
   end
 
   local pending_idx = {}

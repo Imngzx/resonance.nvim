@@ -203,13 +203,9 @@ function M.init_hls()
   local di = nvim_get_hl(0, { name = 'DiagnosticInfo' })
   local er = nvim_get_hl(0, { name = 'DiagnosticError' })
   local wa = nvim_get_hl(0, { name = 'DiagnosticWarn' })
-  ---@diagnostic disable-next-line: unused-local
-  local ok = nvim_get_hl(0, { name = 'DiagnosticOk' })
   local hi = nvim_get_hl(0, { name = 'DiagnosticHint' })
   local st = nvim_get_hl(0, { name = 'Statement' })
   local ty = nvim_get_hl(0, { name = 'Type' })
-  ---@diagnostic disable-next-line: unused-local
-  local co = nvim_get_hl(0, { name = 'Constant' })
   local sp = nvim_get_hl(0, { name = 'Special' })
 
   nvim_set_hl(0, 'ResoBtnKey', { fg = fn.fg, bg = cl.bg, default = true })

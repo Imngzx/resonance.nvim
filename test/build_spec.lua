@@ -1521,7 +1521,7 @@ test.run_suite('resonance.loader.build', {
       local name = ('pre-noop-%.0f'):format(uv.hrtime())
       build.setup_packchanged_autocmd(function() return nil end)
 
-      local notices = h.with_capture(function()
+      local notices, release = h.with_capture(function()
         vim.api.nvim_exec_autocmds('PackChangedPre', {
           data = { kind = 'update', spec = { name = name }, path = '/tmp/nonexistent' },
         })
@@ -1530,6 +1530,7 @@ test.run_suite('resonance.loader.build', {
         })
         vim.wait(50)
       end)
+      release()
       test.assert_eq(#notices, 0, 'PackChangedPre emitted notices when not building: ' .. vim.inspect(notices))
       test.assert_nil(builds.status(name))
 
@@ -1575,7 +1576,7 @@ test.run_suite('resonance.loader.build', {
         local done1_ok, done1_err = nil, nil
         build.build_hooks[name] = 'sleep 30'
 
-        local notices = h.with_capture(function()
+        local notices, release = h.with_capture(function()
           build.run_build(name, dir, 'sleep 30', 'old-hash', function(res_ok, res_err)
             done1_ok = res_ok
             done1_err = res_err
@@ -1617,11 +1618,12 @@ test.run_suite('resonance.loader.build', {
           -- Drain scheduled callbacks to check notifications and progress.
           vim.wait(100)
         end)
+        release()
 
         -- No false "Build failed" notification, and no build marker written.
         for i = 1, #notices do
-          test.assert_true(tostring(notices[i].msg):find('Build failed', 1, true) == nil,
-            'false failure notification emitted on cancel: ' .. tostring(notices[i].msg))
+          test.assert_true(tostring(notices[i]):find('Build failed', 1, true) == nil,
+            'false failure notification emitted on cancel: ' .. tostring(notices[i]))
         end
         test.assert_nil(uv.fs_stat(marker_path(name)),
           'cancelled build wrote a build marker')
@@ -1697,7 +1699,7 @@ test.run_suite('resonance.loader.build', {
       local pid = nil
       local ok, err = pcall(function()
         local waiter_ok, waiter_err = nil, nil
-        local notices = h.with_capture(function()
+        local notices, release = h.with_capture(function()
           build.run_build(name, dir, 'sleep 30', 'del-hash')
           builds.on_complete(name, function(res_ok, res_err)
             waiter_ok = res_ok
@@ -1728,10 +1730,11 @@ test.run_suite('resonance.loader.build', {
           test.assert_true(dead, 'child process stayed alive or kept lock after PackChangedPre delete')
           vim.wait(100)
         end)
+        release()
 
         for i = 1, #notices do
-          test.assert_true(tostring(notices[i].msg):find('Build failed', 1, true) == nil,
-            'false failure notification emitted on delete cancel: ' .. tostring(notices[i].msg))
+          test.assert_true(tostring(notices[i]):find('Build failed', 1, true) == nil,
+            'false failure notification emitted on delete cancel: ' .. tostring(notices[i]))
         end
         test.assert_nil(uv.fs_stat(marker_path(name)),
           'cancelled build wrote a marker on delete')
@@ -1769,7 +1772,7 @@ test.run_suite('resonance.loader.build', {
       local ok, err = pcall(function()
         -- Case 1: Pending build (cancelled synchronously before vim.schedule runs).
         local pending_ok, pending_err = nil, nil
-        local notices1 = h.with_capture(function()
+        local notices1, release1 = h.with_capture(function()
           build.run_build(name_pending, dir, 'touch ' .. vim.fn.shellescape(pending_artifact), 'h1',
             function(res_ok, res_err)
               pending_ok = res_ok
@@ -1787,12 +1790,13 @@ test.run_suite('resonance.loader.build', {
           -- Drain event loop: the scheduled closure must not spawn the build.
           vim.wait(250)
         end)
+        release1()
         test.assert_nil(uv.fs_stat(pending_artifact),
           'cancelled pending build still ran after vim.schedule')
         test.assert_nil(uv.fs_stat(marker_path(name_pending)))
         for i = 1, #notices1 do
-          test.assert_true(tostring(notices1[i].msg):find('Build failed', 1, true) == nil,
-            'false failure notification for cancelled pending build')
+          test.assert_true(tostring(notices1[i]):find('Build failed', 1, true) == nil,
+            'false failure notification for cancelled pending build: ' .. tostring(notices1[i]))
         end
 
         -- Case 2: Queued behind concurrency semaphore.
@@ -1811,7 +1815,7 @@ test.run_suite('resonance.loader.build', {
 
         local slot1_ok = nil
         local queued_ok = nil
-        local notices2 = h.with_capture(function()
+        local notices2, release2 = h.with_capture(function()
           build.run_build(name_slot1, dir, 'sleep 0.35', 'h1', function(res_ok)
             slot1_ok = res_ok
           end)
@@ -1837,14 +1841,15 @@ test.run_suite('resonance.loader.build', {
           test.assert_true(slot1_done and slot1_ok, 'slot1 build did not succeed')
           vim.wait(100)
         end)
+        release2()
         pcall(vim.api.nvim_del_augroup_by_id, aug)
 
         test.assert_nil(uv.fs_stat(queued_artifact),
           'cancelled queued build still spawned its command after slot freed')
         test.assert_nil(uv.fs_stat(marker_path(name_queued)))
         for i = 1, #notices2 do
-          test.assert_true(tostring(notices2[i].msg):find('Build failed', 1, true) == nil,
-            'false failure notification for cancelled queued build')
+          test.assert_true(tostring(notices2[i]):find('Build failed', 1, true) == nil,
+            'false failure notification for cancelled queued build: ' .. tostring(notices2[i]))
         end
         test.assert_true(#progress >= 2)
         test.assert_eq(progress[#progress].status, 'success',

@@ -507,7 +507,7 @@ test.run_suite('resonance.loader.bugfixes', {
           event = 'BufReadPost',
         })
 
-        vim.api.nvim_exec_autocmds('BufReadPost', { buffer = buf })
+        vim.api.nvim_exec_autocmds('BufReadPost', { buf = buf, modeline = false })
 
         test.assert_true(loader.specs[a] and loader.specs[a]._replay_done == true,
           'first member must be marked _replay_done')

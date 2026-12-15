@@ -288,10 +288,12 @@ test.run_suite('resonance.behavior.build', {
       })
 
       -- The failure is reported, not raised: it does not break the load.
-      local notices = h.with_capture(function()
+      local notices, release = h.with_capture(function()
         vim.cmd('ResonanceBuildFail')
         vim.wait(2000)
       end)
+      release()
+      local _ = notices
 
       test.assert_true(setup_ran, 'the setup never ran after a failed build')
       local status = builds.status(plugin)
@@ -699,7 +701,8 @@ test.run_suite('resonance.behavior.build', {
       end, 40)
 
       setup_mod.BUILD_WAIT_MS = 120
-      h.with_capture(function() pcall(vim.cmd, cmd) end)
+      local _, release = h.with_capture(function() pcall(vim.cmd, cmd) end)
+      release()
       setup_mod.BUILD_WAIT_MS = orig_wait_ms
 
       -- Immediately after timeout, dep must still be pending until its build finishes.
@@ -758,7 +761,8 @@ test.run_suite('resonance.behavior.build', {
 
       setup_mod.BUILD_WAIT_MS = 3000
       local t0 = vim.uv.hrtime()
-      h.with_capture(function() pcall(vim.cmd, dep_cmd) end)
+      local _, release = h.with_capture(function() pcall(vim.cmd, dep_cmd) end)
+      release()
       local elapsed_ms = (vim.uv.hrtime() - t0) / 1e6
       setup_mod.BUILD_WAIT_MS = orig_wait_ms
 
@@ -812,11 +816,12 @@ test.run_suite('resonance.behavior.build', {
       api.nvim_exec_autocmds('User', { pattern = ev1, modeline = false })
       setup_mod.BUILD_WAIT_MS = 60
       local ran_sync_1 = nil
-      local notices1 = h.with_capture(function()
+      local notices1, release1 = h.with_capture(function()
         pcall(vim.cmd, cmd1)
         ran_sync_1 = #order1
         vim.wait(100)
       end)
+      release1()
       setup_mod.BUILD_WAIT_MS = orig_wait_ms
 
       local done1 = vim.wait(2000, function() return #order1 >= 2 end, 20)
@@ -859,7 +864,7 @@ test.run_suite('resonance.behavior.build', {
       api.nvim_exec_autocmds('User', { pattern = ev2, modeline = false })
       local orig_vim_wait = vim.wait
       local ran_sync_2 = nil
-      local notices2 = h.with_capture(function()
+      local notices2, release2 = h.with_capture(function()
         vim.wait = function() return false, -2 end
         local ok, err = pcall(vim.cmd, cmd2)
         vim.wait = orig_vim_wait
@@ -867,6 +872,7 @@ test.run_suite('resonance.behavior.build', {
         vim.wait(100)
         if not ok then error(err) end
       end)
+      release2()
       vim.wait = orig_vim_wait
 
       local done2 = vim.wait(2000, function() return #order2 >= 2 end, 20)
@@ -1120,12 +1126,13 @@ test.run_suite('resonance.behavior.build', {
         end,
       })
 
-      local notices = h.with_capture(function()
+      local notices, release = h.with_capture(function()
         api.nvim_exec_autocmds('BufReadPost', { buf = buf, modeline = false })
         api.nvim_buf_delete(buf, { force = true })
         vim.wait(3000, function() return setup_ran end, 20)
         vim.wait(100)
       end)
+      release()
       clear_marker(plugin)
 
       test.assert_true(setup_ran, 'deferred setup never ran after buffer wipe')

@@ -222,7 +222,7 @@ useful for a plugin you just want installed and pinned, with no trigger of its
 own. An entry registered after startup (a `load()` call from a command or a
 late-sourced file) loads at once if its startup event is already over.
 
-> **Note:** Because Resonance defers `vim.pack.add()` until a lazy plugin's trigger fires, untriggered lazy plugins are `active = false` in `vim.pack`. Avoid running `:packdel ++all` directly (it deletes all inactive plugins); uninstall plugins through the Resonance panel (`d`) or by name instead.
+> **Note:** Because Resonance defers `vim.pack.add()` until a lazy plugin's trigger fires, untriggered lazy plugins are `active = false` in `vim.pack`. Avoid running `:packdel ++all` directly (it deletes all inactive plugins); instead, open the Resonance panel (`:Resonance`) and press `X` to safely clean orphaned plugins, or uninstall individual plugins with `dd` or by name.
 
 ### 📝 Complete Example
 
@@ -492,6 +492,7 @@ fire `VeryLazy` themselves; delete the call from your config.
 - `U` : Update every plugin that `r` found pending (`vim.pack.update()`).
 - `u` : Update the plugin at the cursor (`vim.pack.update()`).
 - `dd`: Delete the plugin at the cursor.
+- `X` : Safely clean unused / orphaned plugins (lists orphans and confirms before deleting).
 - `c` : Check out an available branch, commit, or tag.
 - `r` : Resonate: `git fetch` every plugin, then list the pending updates with their commits (on a `Fetch Failed` row, retries that plugin; on the `Fetch Failed` header, retries all failed plugins; `:h resonance-resonate-config`).
 - `S` : Search inside plugins source code (Powered by Snacks.picker / Telescope / Native vimgrep).

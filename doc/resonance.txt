@@ -167,8 +167,9 @@ list:
 Note: Because Resonance defers |vim.pack.add()| until a lazy plugin's
 trigger fires, untriggered lazy plugins remain inactive (`active = false`)
 in |vim.pack|. Avoid running `:packdel ++all` directly (it removes all
-inactive plugins); uninstall plugins from the Resonance panel (`d`) or by
-name instead.
+inactive plugins); instead, open the Resonance panel (`:Resonance`) and
+press `X` to safely clean orphaned plugins, or uninstall individual plugins
+with `dd` or by name.
 
 4.1 Lazy Loading Triggers                          *resonance-triggers*
 
@@ -474,6 +475,7 @@ In the Resonance UI buffer (action name in parentheses):
     s            Skip update for plugin under cursor (skip)
     c            Checkout branch/tag/commit (checkout)
     dd           Uninstall plugin under cursor (uninstall)
+    X            Clean unused / orphaned plugins (clean_orphans)
     S            Search the source of all plugins (search)
     D            Open the pack directory in an explorer (open_dir)
     C            Restore plugin under cursor to lockfile (restore)
@@ -500,6 +502,14 @@ actions keep their defaults; invalid values warn and fall back to the default: >
 `u`, `s`, `c`, `C`, `dd` and <CR> act on the plugin whose row, commit line or
 detail line the cursor is on. On a blank line or a section title they do
 nothing.
+
+`X` safely removes unused / orphaned plugins — a Resonance-aware alternative to
+`:packdel ++all`. A plugin is flagged as an orphan only after `VeryLazy` has
+fired, when it is inactive in |vim.pack|, has no spec registered with
+Resonance, is not disabled by `cond = false`, and is not referenced in any
+spec's `dependencies`. Pressing `X` lists the orphaned plugins and asks for
+confirmation before calling |vim.pack.del()| (without `force = true`), then
+clears their build markers and refreshes the panel.
 
 `C` calls `vim.pack.update({ name }, { target = 'lockfile' })`. To revert a
 bad update using your config repo, restore `nvim-pack-lock.json` first,
@@ -854,6 +864,10 @@ actually has.
     actions.uninstall_plugin(name)
         Remove plugin from disk.
 
+    actions.clean_orphans()
+        Confirm and remove all unused / orphaned plugins via |vim.pack.del()|
+        (without `force = true`), clearing their build markers and UI caches.
+
     state.state
         Current UI state table (plugins, commits, updates, etc.)
 
@@ -894,7 +908,7 @@ back on the next read):
 - All lazy-loading triggers work
 - UI shows plugins from filesystem
 - Build hooks work
-- Update, restore and uninstall (`u`, `U`, `C`, `dd`) are
+- Update, restore, uninstall and orphan cleanup (`u`, `U`, `C`, `dd`, `X`) are
   unavailable; checkout (`c`) still works, it runs git directly
 - `r` still runs `git fetch`, but lists no pending updates: the update
   targets come from vim.pack. An expanded row shows no branches or tags

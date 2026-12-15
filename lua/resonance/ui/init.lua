@@ -143,6 +143,9 @@ local function bind_keys(win_close_fn)
     local name = st.plugin_at_cursor()
     if name then actions.uninstall_plugin(name) end
   end, 'Uninstall Current Plugin')
+  map('clean_orphans', function()
+    actions.clean_orphans()
+  end, 'Clean Orphaned Plugins')
   map('search', function()
     win_close_fn()
     local dir = st.state.info.pack_dir

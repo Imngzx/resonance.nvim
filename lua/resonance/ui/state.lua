@@ -53,6 +53,7 @@ end
 ---@field update_all? ResonanceUIKey Update all pending plugins (default: `'U'`)
 ---@field skip? ResonanceUIKey Skip pending update for plugin at cursor (default: `'s'`)
 ---@field uninstall? ResonanceUIKey Uninstall plugin at cursor (default: `'dd'`)
+---@field clean_orphans? ResonanceUIKey Clean unused/orphaned plugins (default: `'X'`)
 ---@field search? ResonanceUIKey Search plugin sources (default: `'S'`)
 ---@field open_dir? ResonanceUIKey Open pack directory (default: `'D'`)
 ---@field restore? ResonanceUIKey Restore plugin at cursor to lockfile (default: `'C'`)
@@ -68,6 +69,7 @@ M.DEFAULT_KEYS = {
   update_all = 'U',
   skip = 's',
   uninstall = 'dd',
+  clean_orphans = 'X',
   search = 'S',
   open_dir = 'D',
   restore = 'C',
@@ -97,6 +99,7 @@ end
 ---@field path string[]
 ---@field loaded boolean[]
 ---@field disabled boolean[]
+---@field orphan? boolean[]
 ---@field trigger string[]
 
 ---@class ResonanceScannerInfo
@@ -199,7 +202,6 @@ function M.init_hls()
   local cm = nvim_get_hl(0, { name = 'Comment' })
   local di = nvim_get_hl(0, { name = 'DiagnosticInfo' })
   local er = nvim_get_hl(0, { name = 'DiagnosticError' })
-  ---@diagnostic disable-next-line: unused-local
   local wa = nvim_get_hl(0, { name = 'DiagnosticWarn' })
   ---@diagnostic disable-next-line: unused-local
   local ok = nvim_get_hl(0, { name = 'DiagnosticOk' })
@@ -236,6 +238,9 @@ function M.init_hls()
 
   nvim_set_hl(0, 'ResoBtnUninstallKey', { fg = er.fg, bg = cl.bg, default = true, bold = true })
   nvim_set_hl(0, 'ResoBtnUninstallText', { fg = er.fg, bg = cl.bg, default = true, bold = true })
+
+  nvim_set_hl(0, 'ResoBtnCleanKey', { fg = wa.fg, bg = cl.bg, default = true, bold = true })
+  nvim_set_hl(0, 'ResoBtnCleanText', { fg = wa.fg, bg = cl.bg, default = true, bold = true })
 
   nvim_set_hl(0, 'ResoBtnSearchKey', { fg = di.fg, bg = cl.bg, default = true, bold = true })
   nvim_set_hl(0, 'ResoBtnSearchText', { fg = di.fg, bg = cl.bg, default = true, bold = true })

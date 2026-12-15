@@ -509,6 +509,65 @@ function M.uninstall_plugin(name)
   render_mod.schedule_render()
 end
 
+function M.clean_orphans()
+  local pack = utils.get_pack()
+  if not (pack and pack.del) then
+    utils.notify('Cleaning orphans needs vim.pack; nothing was removed', vim_log_levels.WARN)
+    return
+  end
+
+  local info = st.state.info
+  if not info or not info.plugins then
+    utils.notify('No orphaned plugins to clean.', vim_log_levels.INFO)
+    return
+  end
+
+  local names = info.plugins.name
+  local orphans = info.plugins.orphan or {}
+  local targets = {}
+  for i = 1, info.total do
+    if orphans[i] then
+      targets[#targets + 1] = names[i]
+    end
+  end
+
+  if #targets == 0 then
+    utils.notify('No orphaned plugins to clean.', vim_log_levels.INFO)
+    return
+  end
+
+  local prompt = string_format('Remove %d orphaned plugin%s from disk?\n  %s',
+    #targets, #targets == 1 and '' or 's', table_concat(targets, ', '))
+  local choice = fn_confirm(prompt, '&Yes\n&No', 2)
+  if choice ~= 1 then return end
+
+  utils.notify(string_format('Cleaning %d orphaned plugin%s...', #targets, #targets == 1 and '' or 's'),
+    vim_log_levels.INFO)
+  -- Omit `force = true` as an extra safety net: orphans are always inactive,
+  -- so vim.pack refuses to delete anything that became active in the meantime.
+  local ok, err = pcall(pack.del, targets)
+  if ok then
+    local build = require('resonance.loader.build')
+    local scanner = require('resonance.scanner')
+    for i = 1, #targets do
+      local name = targets[i]
+      build.clear_build_marker(name)
+      st.state.pack_details[name] = nil
+      st.state.urls[name] = nil
+      st.state.commits[name] = nil
+      st.state.updates[name] = nil
+      st.state.fetch_errors[name] = nil
+      st.state.expanded[name] = nil
+      scanner.load_times[name] = nil
+    end
+    st.state.info = scanner.get_info()
+    utils.notify('Cleaned ' .. table_concat(targets, ', '), vim_log_levels.INFO)
+  else
+    utils.notify('Clean orphans failed: ' .. tostring(err), vim_log_levels.ERROR)
+  end
+  render_mod.schedule_render()
+end
+
 function M.checkout_plugin(name)
   if type(name) ~= 'string' then return end
 

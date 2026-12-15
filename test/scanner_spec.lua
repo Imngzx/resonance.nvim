@@ -100,6 +100,8 @@ test.run_suite('resonance.scanner', {
       test.assert_eq(#p.type, info.total)
       test.assert_eq(#p.path, info.total)
       test.assert_eq(#p.loaded, info.total)
+      test.assert_eq(#p.disabled, info.total)
+      test.assert_eq(#p.orphan, info.total)
       test.assert_eq(#p.trigger, info.total)
     end,
   },
@@ -149,6 +151,7 @@ test.run_suite('resonance.scanner', {
         and #info.plugins.loaded == info.total
         and #info.plugins.trigger == info.total
         and #info.plugins.disabled == info.total
+        and #info.plugins.orphan == info.total
       test.assert_true(all_arrays_same_length)
 
       require('resonance.utils').restore_pack(orig_pack)
@@ -259,6 +262,148 @@ test.run_suite('resonance.scanner', {
 
       test.assert_eq(types['win-opt-plug'], 'opt')
       test.assert_eq(types['win-start-plug'], 'start')
+    end,
+  },
+
+  {
+    name = 'orphan: nothing is flagged before VeryLazy fires',
+    fn = function()
+      local utils = require('resonance.utils')
+      local registry = require('resonance.registry')
+      local orig_pack = rawget(vim, 'pack')
+
+      registry.verylazy_fired = false
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            {
+              path = '/tmp/pack/core/opt/unmanaged-plug',
+              active = false,
+              spec = { name = 'unmanaged-plug' },
+            },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local live_scanner = require('resonance.scanner')
+      local info = live_scanner.get_info()
+      utils.restore_pack(orig_pack)
+
+      test.assert_eq(info.total, 1)
+      test.assert_false(info.plugins.orphan[1])
+    end,
+  },
+
+  {
+    name = 'orphan: unloaded lazy plugins, dependencies, cond=false, and active plugins are never flagged',
+    fn = function()
+      local utils = require('resonance.utils')
+      local registry = require('resonance.registry')
+      local loader = require('resonance.loader')
+      local orig_pack = rawget(vim, 'pack')
+
+      -- Register unloaded lazy specs across every trigger type + lazy=true,
+      -- with dependencies in string, list, and table forms, plus a cond=false spec.
+      loader.load({
+        { src = 'https://example.com/user/lazy-event', event = 'InsertEnter', dependencies = 'https://example.com/user/dep-str' },
+        { src = 'https://example.com/user/lazy-cmd', cmd = 'LazyCmd', dependencies = { 'https://example.com/user/dep-list-1', { src = 'https://example.com/user/dep-list-2', name = 'dep-custom-name' } } },
+        { src = 'https://example.com/user/lazy-ft', ft = 'rust', dependencies = { src = 'https://example.com/user/dep-table', name = 'dep-single-table' } },
+        { src = 'https://example.com/user/lazy-keys', keys = { { 'n', '<leader>zz', '<cmd>echo 1<cr>' } } },
+        { src = 'https://example.com/user/lazy-flag', lazy = true },
+        { src = 'https://example.com/user/disabled-cond', event = 'BufReadPost', cond = false },
+      })
+      registry.verylazy_fired = true
+
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            -- Active plugin added outside Resonance (e.g. resonance.nvim itself)
+            { path = '/tmp/pack/core/opt/resonance.nvim', active = true, spec = { name = 'resonance.nvim' } },
+            -- Unloaded lazy specs (inactive in vim.pack)
+            { path = '/tmp/pack/core/opt/lazy-event', active = false, spec = { name = 'lazy-event' } },
+            { path = '/tmp/pack/core/opt/lazy-cmd', active = false, spec = { name = 'lazy-cmd' } },
+            { path = '/tmp/pack/core/opt/lazy-ft', active = false, spec = { name = 'lazy-ft' } },
+            { path = '/tmp/pack/core/opt/lazy-keys', active = false, spec = { name = 'lazy-keys' } },
+            { path = '/tmp/pack/core/opt/lazy-flag', active = false, spec = { name = 'lazy-flag' } },
+            -- Dependencies declared only inside `dependencies`
+            { path = '/tmp/pack/core/opt/dep-str', active = false, spec = { name = 'dep-str' } },
+            { path = '/tmp/pack/core/opt/dep-list-1', active = false, spec = { name = 'dep-list-1' } },
+            { path = '/tmp/pack/core/opt/dep-custom-name', active = false, spec = { name = 'dep-custom-name' } },
+            { path = '/tmp/pack/core/opt/dep-single-table', active = false, spec = { name = 'dep-single-table' } },
+            -- cond = false plugin still on disk
+            { path = '/tmp/pack/core/opt/disabled-cond', active = false, spec = { name = 'disabled-cond' } },
+            -- True unmanaged inactive orphans
+            { path = '/tmp/pack/core/opt/true-orphan-a', active = false, spec = { name = 'true-orphan-a' } },
+            { path = '/tmp/pack/core/opt/true-orphan-b', active = false, spec = { name = 'true-orphan-b' } },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local live_scanner = require('resonance.scanner')
+      local info = live_scanner.get_info()
+      utils.restore_pack(orig_pack)
+
+      local orphan_map = {}
+      for i = 1, info.total do
+        orphan_map[info.plugins.name[i]] = info.plugins.orphan[i]
+      end
+
+      -- None of the managed, dependency, disabled, or active plugins may be flagged.
+      test.assert_false(orphan_map['resonance.nvim'])
+      test.assert_false(orphan_map['lazy-event'])
+      test.assert_false(orphan_map['lazy-cmd'])
+      test.assert_false(orphan_map['lazy-ft'])
+      test.assert_false(orphan_map['lazy-keys'])
+      test.assert_false(orphan_map['lazy-flag'])
+      test.assert_false(orphan_map['dep-str'])
+      test.assert_false(orphan_map['dep-list-1'])
+      test.assert_false(orphan_map['dep-custom-name'])
+      test.assert_false(orphan_map['dep-single-table'])
+      test.assert_false(orphan_map['disabled-cond'])
+
+      -- Only the two unmanaged inactive plugins are flagged as orphans.
+      test.assert_true(orphan_map['true-orphan-a'])
+      test.assert_true(orphan_map['true-orphan-b'])
+    end,
+  },
+
+  {
+    name = 'orphan: detection in scanner does not require the loader',
+    fn = function()
+      local utils = require('resonance.utils')
+      local orig_pack = rawget(vim, 'pack')
+
+      package.loaded['resonance.loader'] = nil
+      package.loaded['resonance.scanner'] = nil
+      local registry = require('resonance.registry')
+      registry.verylazy_fired = true
+      registry.specs['lazy-parent'] = { dependencies = { 'https://example.com/u/lazy-dep' } }
+
+      rawset(vim, 'pack', {
+        get = function()
+          return {
+            { path = '/tmp/pack/core/opt/lazy-dep', active = false, spec = { name = 'lazy-dep' } },
+            { path = '/tmp/pack/core/opt/real-orphan', active = false, spec = { name = 'real-orphan' } },
+          }
+        end,
+      })
+      utils.reset_pack_cache()
+
+      local live_scanner = require('resonance.scanner')
+      local info = live_scanner.get_info()
+      utils.restore_pack(orig_pack)
+
+      test.assert_nil(package.loaded['resonance.loader'],
+        'orphan detection in scanner must not load the loader')
+
+      local orphan_map = {}
+      for i = 1, info.total do
+        orphan_map[info.plugins.name[i]] = info.plugins.orphan[i]
+      end
+      test.assert_false(orphan_map['lazy-dep'])
+      test.assert_true(orphan_map['real-orphan'])
     end,
   },
 })

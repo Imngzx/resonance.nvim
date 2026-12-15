@@ -9,6 +9,8 @@ local fn_stdpath = vim.fn.stdpath
 local nvim_list_runtime_paths = vim.api.nvim_list_runtime_paths
 local string_lower = string.lower
 local string_gsub = string.gsub
+local pairs = pairs
+local type = type
 
 -- The load times live in the registry, so the loader can record them
 -- without the scanner having to require the loader.
@@ -42,6 +44,29 @@ local function plugin_dir(name)
   return cache[name]
 end
 
+-- Collect every plugin name referenced in any spec's `dependencies`.
+-- Dependencies of lazy plugins often have no top-level spec of their own,
+-- so they stay absent from `registry.specs` and inactive until their parent
+-- loads. Without this check they would be flagged as orphans.
+local function build_dependency_set(specs)
+  local dep_names = {}
+  for _, spec in pairs(specs) do
+    local deps = spec.dependencies
+    if deps then
+      if type(deps) == 'table' and (deps.src or deps.url or deps.name or deps.version) then
+        local name = utils.resolve_plugin_spec(deps)
+        if name then dep_names[name] = true end
+      else
+        local parsed = utils.parse_dependencies(spec)
+        for i = 1, #parsed do
+          dep_names[parsed[i].name] = true
+        end
+      end
+    end
+  end
+  return dep_names
+end
+
 local function append_disabled(plugins, total, disabled_plugins)
   local seen = {}
   for i = 1, total do
@@ -56,6 +81,7 @@ local function append_disabled(plugins, total, disabled_plugins)
       plugins.path[total] = plugin_dir(name) or ''
       plugins.loaded[total] = false
       plugins.disabled[total] = true
+      plugins.orphan[total] = false
       plugins.trigger[total] = disabled.trigger or 'none'
       if plugins.rev then
         plugins.rev[total] = nil
@@ -68,7 +94,7 @@ local function append_disabled(plugins, total, disabled_plugins)
 end
 
 local function fallback_scan(plugin_triggers, disabled_plugins)
-  local plugins = { name = {}, type = {}, path = {}, loaded = {}, disabled = {}, trigger = {} }
+  local plugins = { name = {}, type = {}, path = {}, loaded = {}, disabled = {}, orphan = {}, trigger = {} }
 
   local loaded_set = build_loaded_set()
   local loaded_count, total_count = 0, 0
@@ -105,6 +131,7 @@ local function fallback_scan(plugin_triggers, disabled_plugins)
                     local is_loaded = not is_disabled and loaded_set[utils.fast_normalize(ppath)] or false
                     plugins.loaded[total_count] = is_loaded
                     plugins.disabled[total_count] = is_disabled
+                    plugins.orphan[total_count] = false
                     if is_loaded then loaded_count = loaded_count + 1 end
 
                     plugins.trigger[total_count] = plugin_triggers[pname] or
@@ -124,7 +151,7 @@ local function fallback_scan(plugin_triggers, disabled_plugins)
   local indices = utils.sort_plugins(plugins, total_count)
 
   local sorted_plugins = utils.apply_sort(plugins, indices, total_count,
-    { 'name', 'type', 'path', 'loaded', 'disabled', 'trigger' })
+    { 'name', 'type', 'path', 'loaded', 'disabled', 'orphan', 'trigger' })
 
   return {
     plugins = sorted_plugins,
@@ -141,15 +168,30 @@ function M.get_info(opts)
   local offline = opts.offline ~= false
   local plugin_triggers = registry.plugin_triggers
   local disabled_plugins = registry.disabled_plugins
+  local specs = registry.specs
 
   local pack = utils.get_pack()
   if pack then
     local ok, packs = utils.with_pack_op(pack.get, nil, { info = info_mode, offline = offline })
     if ok and type(packs) == 'table' then
-      local plugins = { name = {}, type = {}, path = {}, loaded = {}, disabled = {}, trigger = {}, rev = {}, rev_to = {} }
+      local plugins = {
+        name = {},
+        type = {},
+        path = {},
+        loaded = {},
+        disabled = {},
+        orphan = {},
+        trigger = {},
+        rev = {},
+        rev_to = {},
+      }
       local loaded_count, total_count = 0, 0
 
       local loaded_set = build_loaded_set()
+      -- Defer orphan detection until VeryLazy has fired so deferred
+      -- resonance.import() calls have finished registering their specs.
+      local can_detect_orphans = registry.verylazy_fired == true
+      local dep_names = can_detect_orphans and build_dependency_set(specs) or nil
 
       for i = 1, #packs do
         local p = packs[i]
@@ -162,8 +204,15 @@ function M.get_info(opts)
         local norm_path = utils.fast_normalize(p.path)
         local is_disabled = disabled_plugins[name] ~= nil
         local is_loaded = not is_disabled and loaded_set[norm_path] or false
+        local is_orphan = can_detect_orphans
+          and not p.active
+          and not specs[name]
+          and not is_disabled
+          and not (dep_names and dep_names[name])
+          or false
         plugins.loaded[total_count] = is_loaded
         plugins.disabled[total_count] = is_disabled
+        plugins.orphan[total_count] = is_orphan
         plugins.rev[total_count] = p.rev
         plugins.rev_to[total_count] = info_mode and p.rev_to or nil
 
@@ -190,7 +239,7 @@ function M.get_info(opts)
       total_count = append_disabled(plugins, total_count, disabled_plugins)
       local indices = utils.sort_plugins(plugins, total_count)
       local sorted_plugins = utils.apply_sort(plugins, indices, total_count,
-        { 'name', 'type', 'path', 'loaded', 'disabled', 'trigger', 'rev', 'rev_to' })
+        { 'name', 'type', 'path', 'loaded', 'disabled', 'orphan', 'trigger', 'rev', 'rev_to' })
 
       return {
         plugins = sorted_plugins,

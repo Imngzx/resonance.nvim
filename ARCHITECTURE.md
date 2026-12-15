@@ -182,7 +182,9 @@ utils.lua: get_pack(), notify(), event normalization, git-file hash
 
 - **Open:** `scanner.get_info()` returns the plugins as parallel arrays
   (SoA, indexed `1..total`), built from `pack.get(nil, { info = false })` plus the plugins
-  disabled by `cond`.
+  disabled by `cond`. Once `registry.verylazy_fired` is true, it also flags
+  orphans: inactive `vim.pack` plugins absent from `registry.specs`,
+  `registry.disabled_plugins`, and every spec's `dependencies`.
 - **Commit and URL columns:** a first pass takes them from the same cheap
   `pack.get`. The rest are filled in chunks of 11 on `vim.defer_fn`.
 - **Expanding a row:** the branches and tags for that one plugin are

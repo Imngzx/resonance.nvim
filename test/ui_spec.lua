@@ -1482,6 +1482,301 @@ test.run_suite('resonance.ui', {
       end
     end,
   },
+
+  {
+    name = 'orphan: render shows Unused / Orphaned section and dd works on orphan row',
+    fn = function()
+      local orig_confirm = vim.fn.confirm
+      vim.fn.confirm = function() return 1 end
+      local l = live()
+      local ui_mod = require('resonance.ui')
+      local deleted = nil
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          del = function(names)
+            deleted = names
+            return true
+          end,
+          get = function() return {} end,
+        }
+      end
+
+      local ok, err = pcall(function()
+        ui_mod.open({ border = 'rounded', title = 'Test', width = 0.6, height = 0.6, backdrop = 0 })
+        local buf = l.state.state.buf
+        local win = l.state.state.win
+
+        l.state.state.info = {
+          total = 2,
+          loaded = 1,
+          pack_dir = '/tmp',
+          load_times = {},
+          plugins = {
+            name = { 'active-plug', 'stale-orphan' },
+            type = { 'opt', 'opt' },
+            path = { '/tmp/active-plug', '/tmp/stale-orphan' },
+            loaded = { true, false },
+            disabled = { false, false },
+            orphan = { false, true },
+            trigger = { 'event', 'opt' },
+          },
+        }
+        l.state.state.expanded = { ['stale-orphan'] = true }
+        require('resonance.ui.render').render()
+
+        local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+        test.assert_contains(text, 'Unused / Orphaned (1)')
+        test.assert_contains(text, 'press X to clean')
+        test.assert_contains(text, 'stale-orphan')
+        test.assert_contains(text, 'orphan (unused)')
+        test.assert_contains(text, 'Up To Date (1)')
+
+        -- Pressing dd on the orphan row uninstalls that plugin naturally.
+        local orphan_line = l.state.state.name_to_line['stale-orphan']
+        test.assert_not_nil(orphan_line, 'expected row for stale-orphan')
+        vim.api.nvim_win_set_cursor(win, { orphan_line, 0 })
+        local maps = vim.api.nvim_buf_get_keymap(buf, 'n')
+        local dd_cb = nil
+        for i = 1, #maps do
+          if maps[i].lhs == 'dd' then
+            dd_cb = maps[i].callback
+            break
+          end
+        end
+        test.assert_not_nil(dd_cb, 'dd keymap was not bound')
+        with_capture(function() dd_cb() end)
+
+        test.assert_not_nil(deleted)
+        test.assert_eq(deleted[1], 'stale-orphan')
+      end)
+
+      vim.fn.confirm = orig_confirm
+      l.utils.get_pack = orig_get_pack
+      if l.state.state.win and vim.api.nvim_win_is_valid(l.state.state.win) then
+        vim.api.nvim_win_close(l.state.state.win, true)
+      end
+      l.state.state.win = nil
+      l.state.state.buf = nil
+      if not ok then error(err, 0) end
+    end,
+  },
+
+  {
+    name = 'orphan: clean_orphans confirms, calls pack.del without force, clears markers and caches',
+    fn = function()
+      local orig_confirm = vim.fn.confirm
+      local confirm_prompt = nil
+      vim.fn.confirm = function(prompt)
+        confirm_prompt = prompt
+        return 1
+      end
+      local l = live()
+      local build = require('resonance.loader.build')
+      local scanner = require('resonance.scanner')
+
+      local del_names = nil
+      local del_opts = 'sentinel'
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          del = function(names, opts)
+            del_names = names
+            del_opts = opts
+            return true
+          end,
+          get = function() return {} end,
+        }
+      end
+
+      -- Plant a build marker for one of the orphans to verify it is removed.
+      build.mark_build_success('orphan-one', 'abc1234')
+      local marker_path = vim.fn.stdpath('state') .. '/resonance/builds/orphan-one'
+      test.assert_not_nil(vim.uv.fs_stat(marker_path), 'expected build marker before cleanup')
+
+      l.state.state.info = {
+        total = 3,
+        loaded = 1,
+        pack_dir = '/tmp',
+        load_times = scanner.load_times,
+        plugins = {
+          name = { 'active-plug', 'orphan-one', 'orphan-two' },
+          type = { 'opt', 'opt', 'opt' },
+          path = { '/tmp/active-plug', '/tmp/orphan-one', '/tmp/orphan-two' },
+          loaded = { true, false, false },
+          disabled = { false, false, false },
+          orphan = { false, true, true },
+          trigger = { 'event', 'opt', 'opt' },
+        },
+      }
+      l.state.state.pack_details['orphan-one'] = { branches = { 'main' } }
+      l.state.state.urls['orphan-one'] = 'https://example.com/orphan-one'
+      l.state.state.commits['orphan-one'] = 'abc1234'
+      l.state.state.updates['orphan-one'] = { 'def5678 feat: x' }
+      l.state.state.fetch_errors['orphan-one'] = 'err'
+      l.state.state.expanded['orphan-one'] = true
+      scanner.load_times['orphan-one'] = 1.5
+
+      local notices = with_capture(function()
+        l.actions.clean_orphans()
+      end)
+
+      vim.fn.confirm = orig_confirm
+      l.utils.get_pack = orig_get_pack
+
+      test.assert_not_nil(confirm_prompt)
+      test.assert_contains(confirm_prompt, 'orphan-one')
+      test.assert_contains(confirm_prompt, 'orphan-two')
+      test.assert_not_nil(del_names)
+      test.assert_eq(#del_names, 2)
+      test.assert_eq(del_names[1], 'orphan-one')
+      test.assert_eq(del_names[2], 'orphan-two')
+      -- Safety net: must NOT pass { force = true }.
+      test.assert_nil(del_opts)
+      -- Build marker removed.
+      test.assert_nil(vim.uv.fs_stat(marker_path))
+      -- UI caches and load_times cleared.
+      test.assert_nil(l.state.state.pack_details['orphan-one'])
+      test.assert_nil(l.state.state.urls['orphan-one'])
+      test.assert_nil(l.state.state.commits['orphan-one'])
+      test.assert_nil(l.state.state.updates['orphan-one'])
+      test.assert_nil(l.state.state.fetch_errors['orphan-one'])
+      test.assert_nil(l.state.state.expanded['orphan-one'])
+      test.assert_nil(scanner.load_times['orphan-one'])
+      -- Scanner refreshed (stub returns empty list).
+      test.assert_eq(l.state.state.info.total, 0)
+      test.assert_contains(table.concat(notices, '\n'), 'Cleaned orphan-one, orphan-two')
+    end,
+  },
+
+  {
+    name = 'orphan: clean_orphans declines when confirm is rejected and notifies when none exist',
+    fn = function()
+      local orig_confirm = vim.fn.confirm
+      local confirm_calls = 0
+      vim.fn.confirm = function()
+        confirm_calls = confirm_calls + 1
+        return 2
+      end
+      local l = live()
+
+      local del_called = false
+      local orig_get_pack = l.utils.get_pack
+      l.utils.get_pack = function()
+        return {
+          del = function()
+            del_called = true
+            return true
+          end,
+        }
+      end
+
+      -- Case 1: orphans exist, user cancels confirmation.
+      l.state.state.info = {
+        total = 1,
+        loaded = 0,
+        plugins = {
+          name = { 'orphan-a' },
+          type = { 'opt' },
+          path = { '/tmp/orphan-a' },
+          loaded = { false },
+          disabled = { false },
+          orphan = { true },
+          trigger = { 'opt' },
+        },
+      }
+      with_capture(function() l.actions.clean_orphans() end)
+      test.assert_eq(confirm_calls, 1)
+      test.assert_false(del_called)
+
+      -- Case 2: no orphans exist, no confirmation is shown.
+      l.state.state.info.plugins.orphan[1] = false
+      local notices = with_capture(function() l.actions.clean_orphans() end)
+      test.assert_eq(confirm_calls, 1)
+      test.assert_contains(table.concat(notices, '\n'), 'No orphaned plugins to clean')
+
+      vim.fn.confirm = orig_confirm
+      l.utils.get_pack = orig_get_pack
+    end,
+  },
+
+  {
+    name = 'orphan: ui.keys.clean_orphans remap and disable work',
+    fn = function()
+      local l = live()
+      local ui_mod = require('resonance.ui')
+
+      local ok, err = pcall(function()
+        -- 1. Remap clean_orphans to 'gx'.
+        ui_mod.open({
+          border = 'rounded',
+          title = 'test',
+          width = 0.8,
+          height = 0.5,
+          backdrop = 0,
+          keys = { clean_orphans = 'gx' },
+        })
+        vim.wait(100)
+
+        local buf = l.state.state.buf
+        test.assert_eq(l.state.state.keys.clean_orphans, 'gx')
+        local maps = vim.api.nvim_buf_get_keymap(buf, 'n')
+        local has_gx, has_X = false, false
+        for i = 1, #maps do
+          if maps[i].lhs == 'gx' then has_gx = true end
+          if maps[i].lhs == 'X' then has_X = true end
+        end
+        test.assert_true(has_gx, 'expected remapped gx keymap')
+        test.assert_false(has_X, 'default X keymap should not be bound when remapped')
+        local header = table.concat(vim.api.nvim_buf_get_lines(buf, 0, 10, false), '\n')
+        test.assert_contains(header, '[gx] ')
+
+        vim.api.nvim_win_close(l.state.state.win, true)
+        l.state.state.win = nil
+        l.state.state.buf = nil
+
+        -- 2. Disable clean_orphans with false: hides header button and section hint.
+        ui_mod.open({
+          border = 'rounded',
+          title = 'test',
+          width = 0.8,
+          height = 0.5,
+          backdrop = 0,
+          keys = { clean_orphans = false },
+        })
+        vim.wait(100)
+
+        buf = l.state.state.buf
+        test.assert_eq(l.state.state.keys.clean_orphans, false)
+        l.state.state.info = {
+          total = 1,
+          loaded = 0,
+          pack_dir = '/tmp',
+          load_times = {},
+          plugins = {
+            name = { 'orphan-x' },
+            type = { 'opt' },
+            path = { '/tmp/orphan-x' },
+            loaded = { false },
+            disabled = { false },
+            orphan = { true },
+            trigger = { 'opt' },
+          },
+        }
+        require('resonance.ui.render').render()
+        local all_text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+        test.assert_not_contains(all_text, 'Clean')
+        test.assert_not_contains(all_text, 'to clean')
+      end)
+
+      if l.state.state.win and vim.api.nvim_win_is_valid(l.state.state.win) then
+        vim.api.nvim_win_close(l.state.state.win, true)
+      end
+      l.state.state.win = nil
+      l.state.state.buf = nil
+      if not ok then error(err, 0) end
+    end,
+  },
 })
 
 test.print_summary()

@@ -67,6 +67,7 @@ local BUTTONS = {
   { 'update', 'Update', 'ResoBtnUpdateKey', 'ResoBtnUpdateText' },
   { 'update_all', 'Update All', 'ResoBtnUpdateAllKey', 'ResoBtnUpdateAllText' },
   { 'uninstall', 'Uninstall', 'ResoBtnUninstallKey', 'ResoBtnUninstallText' },
+  { 'clean_orphans', 'Clean', 'ResoBtnCleanKey', 'ResoBtnCleanText' },
   { 'checkout', 'Checkout', 'ResoBtnCheckoutKey', 'ResoBtnCheckoutText' },
   { 'restore', 'Restore', 'ResoBtnRestoreKey', 'ResoBtnRestoreText' },
   { 'skip', 'Skip', 'ResoBtnSkipKey', 'ResoBtnSkipText' },
@@ -295,10 +296,12 @@ local function build_content()
 
   local pending_idx = {}
   local failed_idx = {}
+  local orphan_idx = {}
   local clean_idx = {}
   local disabled_idx = {}
   local p_idx = 0
   local f_idx = 0
+  local o_idx = 0
   local c_idx = 0
   local d_idx = 0
   local max_name_len = 0
@@ -312,6 +315,7 @@ local function build_content()
   local paths = info.plugins.path
   local loadeds = info.plugins.loaded
   local disableds = info.plugins.disabled or {}
+  local orphans = info.plugins.orphan or {}
   local triggers = info.plugins.trigger
   local updates = st.state.updates
   local fetch_errors = st.state.fetch_errors or {}
@@ -329,6 +333,9 @@ local function build_content()
     elseif fetch_errors[n] then
       f_idx = f_idx + 1
       failed_idx[f_idx] = i
+    elseif orphans[i] then
+      o_idx = o_idx + 1
+      orphan_idx[o_idx] = i
     elseif disableds[i] then
       d_idx = d_idx + 1
       disabled_idx[d_idx] = i
@@ -338,7 +345,7 @@ local function build_content()
     end
   end
 
-  local function draw_plugin(idx, is_pending, is_disabled, fetch_err)
+  local function draw_plugin(idx, is_pending, is_disabled, fetch_err, is_orphan)
     local p_name = names[idx]
     local p_type = types[idx]
     local p_path = paths[idx]
@@ -350,6 +357,8 @@ local function build_content()
 
     if is_disabled then
       add('  ' .. icons.disabled .. ' ', 'DiagnosticError')
+    elseif is_orphan then
+      add('  ' .. icons.not_loaded .. ' ', 'DiagnosticWarn')
     else
       add('  ' .. (is_loaded and icons.loaded or icons.not_loaded) .. ' ', is_loaded and 'Statement' or 'Comment')
     end
@@ -358,7 +367,7 @@ local function build_content()
     add(p_name,
       is_disabled and 'Comment' or
       (fetch_err and 'DiagnosticError' or
-        (is_pending and 'DiagnosticWarn' or (is_loaded and 'Normal' or 'Comment'))))
+        ((is_pending or is_orphan) and 'DiagnosticWarn' or (is_loaded and 'Normal' or 'Comment'))))
 
     add(_spaces_cache[math_max(0, max_name_len - #p_name + 2)])
     local type_label = TYPE_LABELS[p_type]
@@ -384,6 +393,8 @@ local function build_content()
       add('󰚰 pending', 'DiagnosticWarn')
     elseif fetch_err then
       add('󰅚 fetch failed', 'DiagnosticError')
+    elseif is_orphan then
+      add('orphan', 'DiagnosticWarn')
     else
       add(p_trigger, 'Special')
     end
@@ -425,6 +436,8 @@ local function build_content()
       add('      status: ', 'Comment')
       if is_disabled then
         add('disabled(cond)', 'DiagnosticError')
+      elseif is_orphan then
+        add('orphan (unused)', 'DiagnosticWarn')
       else
         add(is_loaded and 'active' or 'inactive', is_loaded and 'String' or 'Comment')
       end
@@ -504,6 +517,19 @@ local function build_content()
     for i = 1, f_idx do
       local idx = failed_idx[i]
       draw_plugin(idx, false, disableds[idx], fetch_errors[names[idx]])
+    end
+  end
+
+  if o_idx > 0 then
+    nl()
+    add(string_format('  Unused / Orphaned (%d)', o_idx), 'DiagnosticWarn')
+    local clean_key = primary_key(keys.clean_orphans)
+    if clean_key then
+      add('    press ' .. clean_key .. ' to clean', 'Comment')
+    end
+    nl()
+    for i = 1, o_idx do
+      draw_plugin(orphan_idx[i], false, false, nil, true)
     end
   end
 

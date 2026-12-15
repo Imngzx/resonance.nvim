@@ -276,6 +276,7 @@ end
 ---@param user_initiated boolean
 ---@param pending_deps? string[]
 ---@param on_complete? function
+---@return number wait_ns nanoseconds spent in synchronous waits
 function M.setup_members(ctx, member_loaded, building, user_initiated, pending_deps, on_complete)
   local parsed_names = ctx.parsed_names
   local deferred = {}
@@ -286,6 +287,7 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
   local gen = reset_gen
   local deadline = user_initiated and (hrtime() + M.BUILD_WAIT_MS * 1e6) or nil
   local marked_pending = false
+  local wait_ns = 0
 
   -- Parent setup waits when any dependency still has a deferred setup.
   if pending_deps and #pending_deps > 0 then
@@ -294,20 +296,22 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
       -- observe setup_pending and wait for this plugin's setup() to finish.
       mark_pending(parsed_names)
       marked_pending = true
+      local wait_start = hrtime()
       local still_pending = with_sync_wait(parsed_names, gen, function()
         return wait_pending_deps(pending_deps, deadline)
       end)
-      if gen ~= reset_gen then return end
+      wait_ns = wait_ns + (hrtime() - wait_start)
+      if gen ~= reset_gen then return wait_ns end
       if still_pending then
         defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps, on_complete)
         utils.notify('Still waiting for dependency ' .. still_pending ..
           ' -- the plugin will be set up when it finishes',
           vim_log_levels.WARN)
-        return
+        return wait_ns
       end
     else
       defer_setups_until_build(ctx, deferred, member_loaded, 1, pending_deps, on_complete)
-      return
+      return wait_ns
     end
   end
 
@@ -320,6 +324,7 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
         mark_pending(parsed_names)
         marked_pending = true
       end
+      local wait_start = hrtime()
       local still_building = with_sync_wait(parsed_names, gen, function()
         for i = 1, #deferred do
           local name = parsed_names[deferred[i]]
@@ -336,7 +341,8 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
         end
         return nil
       end)
-      if gen ~= reset_gen then return end
+      wait_ns = wait_ns + (hrtime() - wait_start)
+      if gen ~= reset_gen then return wait_ns end
       if not still_building then
         run_setups(ctx, member_loaded, first_deferred, #parsed_names)
       else
@@ -359,6 +365,7 @@ function M.setup_members(ctx, member_loaded, building, user_initiated, pending_d
       on_complete()
     end
   end
+  return wait_ns
 end
 
 function M._reset()

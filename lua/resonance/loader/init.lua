@@ -482,17 +482,21 @@ function M.load(config)
         replay_ev, replay_snap = nil, nil
         if not r_snap or state.replay_done then return end
         state.replay_done = true
-        local retained = specs[current_name]
-        if retained then retained._replay_done = true end
+        for i = 1, #parsed_names do
+          local retained = specs[parsed_names[i]]
+          if retained then retained._replay_done = true end
+        end
         replay.after_load(r_ev, r_snap)
       end
     end
 
     local setup_mod = get_setup()
-    setup_mod.setup_members(setup_ctx, member_loaded, setup_mod.start_builds(parsed_names),
-      user_initiated, pending_deps, on_setup_done)
+    local wait_ns = setup_mod.setup_members(setup_ctx, member_loaded, setup_mod.start_builds(parsed_names),
+      user_initiated, pending_deps, on_setup_done) or 0
 
-    local duration = (hrtime() - start_ms) / 1e6
+    local elapsed_ns = hrtime() - start_ms - wait_ns
+    if elapsed_ns < 0 then elapsed_ns = 0 end
+    local duration = elapsed_ns / 1e6
     for i = 1, #parsed_names do
       registry.load_times[parsed_names[i]] = duration
     end

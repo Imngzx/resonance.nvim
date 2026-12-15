@@ -480,4 +480,112 @@ test.run_suite('resonance.loader.bugfixes', {
     end,
   },
 
+  -- Bug 9: Multi-member spec only marked _replay_done on parsed_names[1]
+  {
+    name = 'bug9: multi-member spec marks _replay_done on all members for get_replay_info()',
+    fn = function()
+      local loader = require('resonance.loader')
+      local pack_mod = require('resonance.loader.pack')
+      loader._reset()
+
+      local a = fresh('multi-replay-a')
+      local b = fresh('multi-replay-b')
+      local orig_install = pack_mod.pack_install
+      local orig_installed = pack_mod.is_installed
+      local orig_packadd = pack_mod.packadd_plugin
+      pack_mod.pack_install = function() return true, nil end
+      pack_mod.is_installed = function() return true end
+      pack_mod.packadd_plugin = function() return true, nil end
+
+      local buf = vim.api.nvim_create_buf(false, true)
+      local ok, err = pcall(function()
+        loader.load({
+          plugin = {
+            'https://example.com/' .. a,
+            'https://example.com/' .. b,
+          },
+          event = 'BufReadPost',
+        })
+
+        vim.api.nvim_exec_autocmds('BufReadPost', { buffer = buf })
+
+        test.assert_true(loader.specs[a] and loader.specs[a]._replay_done == true,
+          'first member must be marked _replay_done')
+        test.assert_true(loader.specs[b] and loader.specs[b]._replay_done == true,
+          'second member must also be marked _replay_done')
+
+        local replay_info = loader.get_replay_info()
+        test.assert_not_nil(replay_info[a], 'get_replay_info() missing first member')
+        test.assert_not_nil(replay_info[b], 'get_replay_info() missing second member')
+      end)
+
+      pack_mod.pack_install = orig_install
+      pack_mod.is_installed = orig_installed
+      pack_mod.packadd_plugin = orig_packadd
+      if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+      loader._reset()
+      if not ok then error(err, 0) end
+    end,
+  },
+
+  -- Bug 10: load_times should not include synchronous build-wait time
+  {
+    name = 'bug10: load_times excludes synchronous build-wait time on user-initiated load',
+    fn = function()
+      local loader = require('resonance.loader')
+      local registry = require('resonance.registry')
+      local builds = require('resonance.builds')
+      local pack_mod = require('resonance.loader.pack')
+      loader._reset()
+      builds._reset()
+
+      local name = fresh('wait-time-plug')
+      local cmd_name = 'ResoWaitTimeCmd' .. tostring(vim.uv.hrtime() % 100000)
+      local orig_install = pack_mod.pack_install
+      local orig_installed = pack_mod.is_installed
+      local orig_packadd = pack_mod.packadd_plugin
+      local orig_dir = pack_mod.get_plugin_dir
+      pack_mod.pack_install = function() return true, nil end
+      pack_mod.is_installed = function() return true end
+      pack_mod.packadd_plugin = function() return true, nil end
+      pack_mod.get_plugin_dir = function() return nil end
+
+      local ok, err = pcall(function()
+        loader.load({
+          src = 'https://example.com/' .. name,
+          cmd = cmd_name,
+          build = 'echo ok',
+          setup = function()
+            vim.api.nvim_create_user_command(cmd_name, function() end, {})
+          end,
+        })
+
+        -- Simulate a build that is already running and takes ~150 ms to finish.
+        builds.start(name)
+        vim.defer_fn(function()
+          builds.finish(name, true)
+        end, 150)
+
+        local t0 = vim.uv.hrtime()
+        vim.cmd(cmd_name)
+        local wall_ms = (vim.uv.hrtime() - t0) / 1e6
+
+        test.assert_true(wall_ms >= 120, 'command should have waited for the in-flight build')
+        local recorded = registry.load_times[name]
+        test.assert_not_nil(recorded, 'load_times entry should be recorded')
+        test.assert_true(recorded < 100,
+          string.format('load_times (%.2f ms) should exclude build-wait time (wall %.2f ms)', recorded, wall_ms))
+      end)
+
+      pcall(vim.api.nvim_del_user_command, cmd_name)
+      pack_mod.pack_install = orig_install
+      pack_mod.is_installed = orig_installed
+      pack_mod.packadd_plugin = orig_packadd
+      pack_mod.get_plugin_dir = orig_dir
+      builds._reset()
+      loader._reset()
+      if not ok then error(err, 0) end
+    end,
+  },
+
 })

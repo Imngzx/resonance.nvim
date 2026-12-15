@@ -89,7 +89,7 @@ end
 -- Read the latched startup time directly without triggering a full
 -- scanner.get_info() scan on every render.
 local function get_startuptime()
-  return require('resonance').startup_ms()
+  return require('resonance')._startup_ms()
 end
 
 -- Module-level render state (reused across calls)

@@ -683,7 +683,7 @@ test.run_suite('bugfix_ui', {
       local render = require('resonance.ui.render')
       local buf = vim.api.nvim_create_buf(false, true)
       local orig_get_info = l.scanner.get_info
-      local orig_startup_ms = l.resonance.startup_ms
+      local orig_startup_ms = l.resonance._startup_ms
       local scan_calls = 0
       local startup_calls = 0
 
@@ -691,7 +691,7 @@ test.run_suite('bugfix_ui', {
         scan_calls = scan_calls + 1
         return orig_get_info(...)
       end
-      l.resonance.startup_ms = function(...)
+      l.resonance._startup_ms = function(...)
         startup_calls = startup_calls + 1
         return orig_startup_ms(...)
       end
@@ -734,7 +734,7 @@ test.run_suite('bugfix_ui', {
       end)
 
       l.scanner.get_info = orig_get_info
-      l.resonance.startup_ms = orig_startup_ms
+      l.resonance._startup_ms = orig_startup_ms
       l.state._reset()
       if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
       if not ok then error(err, 0) end

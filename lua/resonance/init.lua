@@ -25,7 +25,7 @@ local loader_mod = nil
 -- The plugin counts are not: a plugin can load at any point, so they are
 -- read live from the scanner on every call.
 ---@return number
-function M.startup_ms()
+function M._startup_ms()
   if not M._start_time then return 0 end
   M._end_time = M._end_time or hrtime()
   return (M._end_time - M._start_time) / 1e6
@@ -297,7 +297,7 @@ function M.stats()
   return {
     count = info.total,
     loaded = info.loaded,
-    startuptime = M.startup_ms(),
+    startuptime = M._startup_ms(),
     times = info.load_times,
   }
 end

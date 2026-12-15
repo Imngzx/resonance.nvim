@@ -44,26 +44,34 @@ local function plugin_dir(name)
   return cache[name]
 end
 
--- Collect every plugin name referenced in any spec's `dependencies`.
--- Dependencies of lazy plugins often have no top-level spec of their own,
--- so they stay absent from `registry.specs` and inactive until their parent
--- loads. Without this check they would be flagged as orphans.
-local function build_dependency_set(specs)
-  local dep_names = {}
-  for _, spec in pairs(specs) do
-    local deps = spec.dependencies
+-- Collect plugin names referenced in `dependencies` across a table of specs or
+-- disabled plugin entries.
+local function collect_dependencies(entries, dep_names)
+  if not entries then return end
+  for _, entry in pairs(entries) do
+    local deps = entry.dependencies
     if deps then
       if type(deps) == 'table' and (deps.src or deps.url or deps.name or deps.version) then
         local name = utils.resolve_plugin_spec(deps)
         if name then dep_names[name] = true end
       else
-        local parsed = utils.parse_dependencies(spec)
+        local parsed = utils.parse_dependencies(entry)
         for i = 1, #parsed do
           dep_names[parsed[i].name] = true
         end
       end
     end
   end
+end
+
+-- Collect every plugin name referenced in any spec's or disabled plugin's
+-- `dependencies`. Dependencies of lazy or `cond = false` plugins often have no
+-- top-level spec of their own, so they stay absent from `registry.specs` and
+-- inactive. Without this check they would be flagged as orphans.
+local function build_dependency_set(specs, disabled_plugins)
+  local dep_names = {}
+  collect_dependencies(specs, dep_names)
+  collect_dependencies(disabled_plugins, dep_names)
   return dep_names
 end
 
@@ -191,7 +199,7 @@ function M.get_info(opts)
       -- Defer orphan detection until VeryLazy has fired so deferred
       -- resonance.import() calls have finished registering their specs.
       local can_detect_orphans = registry.verylazy_fired == true
-      local dep_names = can_detect_orphans and build_dependency_set(specs) or nil
+      local dep_names = can_detect_orphans and build_dependency_set(specs, disabled_plugins) or nil
 
       for i = 1, #packs do
         local p = packs[i]

@@ -402,7 +402,8 @@ local function build_content()
     nl()
 
     if fetch_err then
-      add('      ' .. fetch_err, 'DiagnosticError')
+      local safe_err = fetch_err:gsub('[\r\n]+', ' ')
+      add('      ' .. safe_err, 'DiagnosticError')
       nl()
     end
 

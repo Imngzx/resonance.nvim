@@ -125,6 +125,10 @@ end
 ---@return boolean started
 function M.check_updates_network(only_names)
   if st.state.checking then return false end
+  if st.state.updating then
+    utils.notify('Cannot resonate while another operation is in progress; please wait.', vim_log_levels.WARN)
+    return false
+  end
   st.state.checking = true
 
   local target_set = nil
@@ -223,7 +227,7 @@ function M.check_updates_network(only_names)
       run:on_complete(function(err)
         if err and not st.state.fetch_errors[plugin_name] then
           failed[#failed + 1] = plugin_name
-          st.state.fetch_errors[plugin_name] = tostring(err)
+          st.state.fetch_errors[plugin_name] = tostring(err):match('[^\r\n]+') or 'unknown error'
         end
         completed_fetches = completed_fetches + 1
         st.state.fetch_done = completed_fetches
@@ -395,6 +399,10 @@ end
 ---@param opts? { offline?: boolean, target?: 'version'|'lockfile' }
 function M.update_plugins(names, opts)
   if #names == 0 or st.state.updating then return end
+  if st.state.checking then
+    utils.notify('Cannot update while Resonating; please wait.', vim_log_levels.WARN)
+    return
+  end
 
   local target = opts and opts.target or nil
   local is_restore = target == 'lockfile'
@@ -435,8 +443,14 @@ function M.update_plugins(names, opts)
       else
         for i = 1, #names do
           local n = names[i]
-          st.state.updates[n] = nil
+          if not is_restore then
+            if st.state.updates[n] and st.state.pending_count > 0 then
+              st.state.pending_count = st.state.pending_count - 1
+            end
+            st.state.updates[n] = nil
+          end
           st.state.fetch_errors[n] = nil
+          st.state.pack_details[n] = nil
         end
         if st.state.buf then
           st.state.info = require('resonance.scanner').get_info()
@@ -447,6 +461,9 @@ function M.update_plugins(names, opts)
                 st.state.commits[n] = st.get_local_hash(st.state.info.plugins.path[j])
                 break
               end
+            end
+            if st.state.expanded[n] then
+              fetch_plugin_details(n)
             end
           end
           render_mod.schedule_render()
@@ -470,6 +487,10 @@ end
 
 function M.uninstall_plugin(name)
   if not name then return end
+  if st.state.checking or st.state.updating then
+    utils.notify('Cannot uninstall while another operation is in progress; please wait.', vim_log_levels.WARN)
+    return
+  end
   -- Checked before asking: without vim.pack the confirmation was asked
   -- for, and then nothing was uninstalled.
   local pack = utils.get_pack()
@@ -480,8 +501,15 @@ function M.uninstall_plugin(name)
   local choice = fn_confirm('Uninstall ' .. name .. ' from disk?', '&Yes\n&No', 2)
   if choice ~= 1 then return end
 
+  if st.state.checking or st.state.updating then
+    utils.notify('Cannot uninstall while another operation is in progress; please wait.', vim_log_levels.WARN)
+    return
+  end
+
+  st.state.updating = true
   utils.notify('Uninstalling ' .. name .. '...', vim_log_levels.INFO)
   local ok, err = pcall(pack.del, { name }, { force = true })
+  st.state.updating = false
   if ok then
     utils.notify('Uninstalled ' .. name, vim_log_levels.INFO)
     -- Forget that this plugin was built. The build artifacts live inside
@@ -497,6 +525,9 @@ function M.uninstall_plugin(name)
     st.state.pack_details[name] = nil
     st.state.urls[name] = nil
     st.state.commits[name] = nil
+    if st.state.updates[name] and st.state.pending_count > 0 then
+      st.state.pending_count = st.state.pending_count - 1
+    end
     st.state.updates[name] = nil
     st.state.fetch_errors[name] = nil
     st.state.expanded[name] = nil
@@ -510,6 +541,10 @@ function M.uninstall_plugin(name)
 end
 
 function M.clean_orphans()
+  if st.state.checking or st.state.updating then
+    utils.notify('Cannot clean orphans while another operation is in progress; please wait.', vim_log_levels.WARN)
+    return
+  end
   local pack = utils.get_pack()
   if not (pack and pack.del) then
     utils.notify('Cleaning orphans needs vim.pack; nothing was removed', vim_log_levels.WARN)
@@ -541,11 +576,18 @@ function M.clean_orphans()
   local choice = fn_confirm(prompt, '&Yes\n&No', 2)
   if choice ~= 1 then return end
 
+  if st.state.checking or st.state.updating then
+    utils.notify('Cannot clean orphans while another operation is in progress; please wait.', vim_log_levels.WARN)
+    return
+  end
+
+  st.state.updating = true
   utils.notify(string_format('Cleaning %d orphaned plugin%s...', #targets, #targets == 1 and '' or 's'),
     vim_log_levels.INFO)
   -- Omit `force = true` as an extra safety net: orphans are always inactive,
   -- so vim.pack refuses to delete anything that became active in the meantime.
   local ok, err = pcall(pack.del, targets)
+  st.state.updating = false
   if ok then
     local build = require('resonance.loader.build')
     local scanner = require('resonance.scanner')
@@ -555,6 +597,9 @@ function M.clean_orphans()
       st.state.pack_details[name] = nil
       st.state.urls[name] = nil
       st.state.commits[name] = nil
+      if st.state.updates[name] and st.state.pending_count > 0 then
+        st.state.pending_count = st.state.pending_count - 1
+      end
       st.state.updates[name] = nil
       st.state.fetch_errors[name] = nil
       st.state.expanded[name] = nil
@@ -572,6 +617,11 @@ function M.checkout_plugin(name)
   if type(name) ~= 'string' then return end
 
   local state = st.state
+  if state.checking or state.updating then
+    utils.notify('Cannot checkout while another operation is in progress; please wait.', vim_log_levels.WARN)
+    return
+  end
+
   local info = state.info
   if not info or not info.plugins then return end
 
@@ -587,13 +637,13 @@ function M.checkout_plugin(name)
     end
   end
 
-  if not path then
-    utils.notify('Cannot find path for ' .. name, 3)
+  if not path or path == '' then
+    utils.notify('Cannot find path for ' .. name, vim_log_levels.WARN)
     return
   end
 
   if not uv_fs_stat(path .. '/.git') then
-    utils.notify("Plugin '" .. name .. "' is not a Git repository!", 3)
+    utils.notify("Plugin '" .. name .. "' is not a Git repository!", vim_log_levels.WARN)
     return
   end
 
@@ -602,28 +652,46 @@ function M.checkout_plugin(name)
     local target = input:match('^%s*(.-)%s*$')
     if target == '' then return end
 
-    utils.notify('Checking out ' .. name .. ' -> ' .. target, 2)
+    if state.checking or state.updating then
+      utils.notify('Cannot checkout while another operation is in progress; please wait.', vim_log_levels.WARN)
+      return
+    end
 
-    system({ 'git', 'checkout', target },
+    state.updating = true
+    utils.notify('Checking out ' .. name .. ' -> ' .. target, vim_log_levels.INFO)
+
+    local ok_sys, err_sys = pcall(system, { 'git', 'checkout', target },
       { cwd = path, text = true, env = utils.git_env(), clear_env = true }, function(out)
       schedule(function()
+        state.updating = false
         if out.code == 0 then
           state.commits[name] = st.get_local_hash(path)
+          if state.updates[name] and state.pending_count > 0 then
+            state.pending_count = state.pending_count - 1
+          end
           state.updates[name] = nil
           state.fetch_errors[name] = nil
+          state.pack_details[name] = nil
           if state.buf then
+            if state.expanded[name] then
+              fetch_plugin_details(name)
+            end
             render_mod.schedule_render()
           end
           utils.notify(
             string_format("Checked out '%s' to '%s'.\nUpdate 'version' in config to persist.", name,
-              target), 2)
+              target), vim_log_levels.INFO)
         else
           local err_msg = out.stderr and out.stderr ~= '' and out.stderr or
             (out.stdout or 'Unknown Git Error')
-          utils.notify('Checkout failed for ' .. name .. ':\n' .. err_msg, 3)
+          utils.notify('Checkout failed for ' .. name .. ':\n' .. err_msg, vim_log_levels.WARN)
         end
       end)
     end)
+    if not ok_sys then
+      state.updating = false
+      utils.notify('Checkout failed for ' .. name .. ': ' .. tostring(err_sys), vim_log_levels.ERROR)
+    end
   end)
 end
 

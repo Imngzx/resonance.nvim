@@ -123,6 +123,10 @@ local function bind_keys(win_close_fn)
     if name then actions.update_plugins({ name }) end
   end, 'Update Current Plugin')
   map('update_all', function()
+    if st.state.checking or st.state.updating then
+      utils.notify('Cannot update while another operation is in progress; please wait.', vim_log_levels.WARN)
+      return
+    end
     local names = {}
     for name, _ in pairs(st.state.updates) do names[#names + 1] = name end
     if #names > 0 then
@@ -135,6 +139,9 @@ local function bind_keys(win_close_fn)
     local name = st.plugin_at_cursor()
     if name and st.state.updates[name] then
       st.state.updates[name] = nil
+      if st.state.pending_count > 0 then
+        st.state.pending_count = st.state.pending_count - 1
+      end
       render_mod.schedule_render()
       utils.notify('Skipped update for ' .. name, vim_log_levels.INFO)
     end
@@ -251,12 +258,16 @@ function M.open(ui_config)
       end
     end
 
-    local total = st.state.info.total
+    local open_buf = st.state.buf
+    local info = st.state.info
+    if not info then return end
+    local total = info.total
     local i = 1
     local function chunk()
+      if st.state.buf ~= open_buf or not st.is_valid() or not st.state.info then return end
       local end_idx = math_min(i + 10, total)
       for j = i, end_idx do
-        local p_name, p_path = st.state.info.plugins.name[j], st.state.info.plugins.path[j]
+        local p_name, p_path = info.plugins.name[j], info.plugins.path[j]
         if p_path and p_path ~= '' then
           if not st.state.commits[p_name] then
             st.state.commits[p_name] = st.get_local_hash(p_path) or 'unknown'

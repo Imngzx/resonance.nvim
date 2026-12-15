@@ -508,7 +508,7 @@ function M.uninstall_plugin(name)
 
   st.state.updating = true
   utils.notify('Uninstalling ' .. name .. '...', vim_log_levels.INFO)
-  local ok, err = pcall(pack.del, { name }, { force = true })
+  local ok, err = utils.with_pack_op(pack.del, { name }, { force = true })
   st.state.updating = false
   if ok then
     utils.notify('Uninstalled ' .. name, vim_log_levels.INFO)
@@ -586,7 +586,7 @@ function M.clean_orphans()
     vim_log_levels.INFO)
   -- Omit `force = true` as an extra safety net: orphans are always inactive,
   -- so vim.pack refuses to delete anything that became active in the meantime.
-  local ok, err = pcall(pack.del, targets)
+  local ok, err = utils.with_pack_op(pack.del, targets)
   st.state.updating = false
   if ok then
     local build = require('resonance.loader.build')

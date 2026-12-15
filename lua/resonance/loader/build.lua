@@ -345,14 +345,15 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
   local lock_owned = false
   local lock_kept = false
   local running_task = nil
+  local my_handle = nil
   local build_run = nil
   local timeout_msg = nil
   local cancel
 
   local function kill_running(target_name)
     if killed then return end
-    local handle = running_objects[target_name]
-    if not handle then return end
+    local handle = my_handle
+    if not handle or running_objects[target_name] ~= handle then return end
     killed = true
     -- SystemObj:close() sends SIGTERM, escalates to SIGKILL after 2s,
     -- and closes output pipes on exit so grandchildren inheriting stdio
@@ -398,7 +399,10 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       end
       lock_owned = false
     end
-    running_objects[name] = nil
+    if my_handle and running_objects[name] == my_handle then
+      running_objects[name] = nil
+    end
+    my_handle = nil
     running_task = nil
     build_run = nil
 
@@ -448,10 +452,11 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       cancel_handlers[name] = nil
     end
 
-    if running_objects[name] then
+    if my_handle and running_objects[name] == my_handle then
       kill_running(name)
       running_objects[name] = nil
     end
+    my_handle = nil
     if running_task then
       local task = running_task
       running_task = nil
@@ -529,6 +534,13 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
           finish(true, nil, nil, true)
           return
         end
+        -- async.sleep() resumes in a libuv timer fast-event context where
+        -- vim.api / vim.cmd / vim.fn calls raise E5560. Yield back to the
+        -- main loop before running a Lua build hook.
+        async.pawait(1, function(cb)
+          schedule(function() cb() end)
+        end)
+        if settled then return end
       end
       lock_owned = true
 
@@ -537,8 +549,9 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
       timeout_msg = 'the build timed out after ' ..
         tostring(builds.HARD_TIMEOUT_MS / 1000) .. ' seconds'
       builds.arm_hard_timeout(name, function(timeout_name)
+        if settled then return end
         timed_out = true
-        if running_objects[timeout_name] then
+        if my_handle and running_objects[timeout_name] == my_handle then
           kill_running(timeout_name)
           -- Keep the lock until the child process exits so another session
           -- does not write into the directory while it is still terminating.
@@ -561,6 +574,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         -- Runs in the libuv timer's fast-event context so a blocking
         -- SystemObj:wait() (which uses vim.wait(..., fast_only=true) and
         -- defers vim.schedule callbacks) is still interrupted and killed.
+        if settled then return end
         timed_out = true
         kill_running(timeout_name)
       end)
@@ -613,16 +627,18 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
               return
             end
           elseif type(result.wait) == 'function' then
-            if timed_out then
+            if timed_out or settled then
               if type(result.close) == 'function' then
                 pcall(function() result:close() end)
               elseif type(result.kill) == 'function' then
                 pcall(function() result:kill(15) end)
               end
-              finish(false, timeout_msg)
+              if timed_out and not settled then
+                finish(false, timeout_msg)
+              end
               return
             end
-            if settled then return end
+            my_handle = result
             running_objects[name] = result
             builds.set_pid(name, result.pid)
             builds.update_lock_pid(name, result.pid)
@@ -630,6 +646,7 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             if running_objects[name] == result then
               running_objects[name] = nil
             end
+            if my_handle == result then my_handle = nil end
             if settled then
               if lock_kept then
                 lock_kept = false
@@ -682,10 +699,15 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
             -- The handle is kept so the hard timeout can kill the child,
             -- and the PID is recorded as soon as the child exists, so the
             -- lock file names a process that can be probed for liveness.
+            my_handle = handle
             running_objects[name] = handle
             builds.set_pid(name, handle.pid)
             builds.update_lock_pid(name, handle.pid)
           end, function()
+            if my_handle and running_objects[name] == my_handle then
+              running_objects[name] = nil
+            end
+            my_handle = nil
             -- If a hard timeout kept the lock while waiting for this child to
             -- exit, release it now so any queued same-session or cross-session
             -- build can acquire it.
@@ -709,6 +731,11 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         if obj.code ~= 0 then
           error(obj.stderr and obj.stderr ~= '' and obj.stderr or obj.stdout or 'command failed', 0)
         end
+      end
+      if settled then return end
+      if timed_out then
+        finish(false, timeout_msg)
+        return
       end
       finish(true, nil)
     end)

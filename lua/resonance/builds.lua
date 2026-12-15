@@ -27,6 +27,7 @@ local fs_fstat = uv.fs_fstat
 local fs_read = uv.fs_read
 local os_getpid = uv.os_getpid
 local fs_unlink = uv.fs_unlink
+local fs_rename = uv.fs_rename
 local fs_scandir = uv.fs_scandir
 local fs_scandir_next = uv.fs_scandir_next
 local kill = uv.kill
@@ -68,6 +69,11 @@ end
 
 -- The build state, keyed by plugin name.
 local builds = {}
+
+-- Monotonic generation counter bumped on every mark_pending/start so a stale
+-- scheduled hard-timeout callback from an earlier build cannot fire for a
+-- newer build of the same plugin.
+local next_gen = 0
 
 -- The callbacks waiting for a build to settle, keyed by plugin name.
 local waiters = {}
@@ -128,6 +134,7 @@ local function ensure_build(name)
       pid = nil,
       notified = false,
       hard_timeout = nil,
+      gen = 0,
     }
     builds[name] = b
   end
@@ -219,6 +226,8 @@ function M.mark_pending(name)
   local b = builds[name]
   if b and (b.state == 'pending' or b.state == 'running') then return false end
   b = ensure_build(name)
+  next_gen = next_gen + 1
+  b.gen = next_gen
   b.state = 'pending'
   b.started_at = nil
   b.finished_at = nil
@@ -251,6 +260,8 @@ function M.start(name, pid)
   local b = builds[name]
   if b and b.state == 'running' then return false end
   b = ensure_build(name)
+  next_gen = next_gen + 1
+  b.gen = next_gen
   b.state = 'running'
   b.started_at = hrtime()
   b.finished_at = nil
@@ -333,6 +344,7 @@ function M.arm_hard_timeout(name, on_timeout, timeout_ms, on_timeout_fast)
   local timer = uv.new_timer()
   if not timer then return end
   b.hard_timeout = timer
+  local gen = b.gen
   timer:start(timeout_ms or M.HARD_TIMEOUT_MS, 0, function()
     -- A one-shot timer is done once it fires. It is closed here unless a
     -- newer timer has replaced it, which closed this one already.
@@ -340,7 +352,7 @@ function M.arm_hard_timeout(name, on_timeout, timeout_ms, on_timeout_fast)
     close_timer(timer)
     if on_timeout_fast then
       local current = builds[name]
-      if current and current.state == 'running' then
+      if current and current.gen == gen and current.state == 'running' then
         on_timeout_fast(name)
       end
     end
@@ -348,7 +360,7 @@ function M.arm_hard_timeout(name, on_timeout, timeout_ms, on_timeout_fast)
     -- notifies waiters and user callbacks) has to be scheduled onto the main loop.
     schedule(function()
       local current = builds[name]
-      if not current or current.state ~= 'running' then return end
+      if not current or current.gen ~= gen or current.state ~= 'running' then return end
       on_timeout(name)
     end)
   end)
@@ -514,6 +526,49 @@ local function lock_is_live(path)
   return age < EMPTY_LOCK_GRACE_S, nil
 end
 
+--- Atomically remove a stale lock file without deleting a live lock that
+--- another session may have just created in its place.
+---
+--- Serializes stale removal behind a short-lived `.reap` lock created with
+--- `'wx'`, re-verifies that `path` is still stale, then renames `path` to a
+--- unique name before unlinking it.
+---@param path string
+---@return boolean reaped true if the stale lock was removed (or already gone)
+local function reap_stale_lock(path)
+  local reap_path = path .. '.reap'
+  local my_pid = tostring(os_getpid())
+  local reap_fd = fs_open(reap_path, 'wx', 438)
+  if not reap_fd then
+    -- Another session is already reaping this stale lock, or crashed while
+    -- holding the reaper lock.
+    if lock_is_live(reap_path) then
+      return false
+    end
+    local stale_reap = reap_path .. '.stale.' .. my_pid .. '.' .. tostring(hrtime())
+    if fs_rename(reap_path, stale_reap) then
+      pcall(fs_unlink, stale_reap)
+    end
+    reap_fd = fs_open(reap_path, 'wx', 438)
+    if not reap_fd then
+      return false
+    end
+  end
+  fs_write(reap_fd, my_pid, 0)
+  fs_close(reap_fd)
+
+  local reaped = false
+  if not lock_is_live(path) then
+    local stale_path = path .. '.stale.' .. my_pid .. '.' .. tostring(hrtime())
+    if fs_rename(path, stale_path) then
+      pcall(fs_unlink, stale_path)
+    end
+    reaped = true
+  end
+
+  pcall(fs_unlink, reap_path)
+  return reaped
+end
+
 --- Take the build lock for a plugin.
 ---
 --- The lock holds the PID of the build's child process. A second Neovim
@@ -567,7 +622,9 @@ function M.acquire_lock(name, pid)
     end
     -- The process that held the lock is gone. Its orphaned build finished
     -- without anyone to write its marker, so this build goes ahead.
-    pcall(fs_unlink, path)
+    if not reap_stale_lock(path) then
+      return false
+    end
   end
   return false
 end
@@ -619,10 +676,7 @@ function M.is_locked(name)
   if held_locks[name] then return true end
   local path = lock_path(name)
   if not fs_stat(path) then return false end
-  if lock_is_live(path) then return true end
-  -- Stale: the process that held the lock is gone.
-  pcall(fs_unlink, path)
-  return false
+  return lock_is_live(path)
 end
 
 --- List the lock files that are left over, for diagnostics.
@@ -635,14 +689,16 @@ function M.stale_locks()
   while true do
     local entry = fs_scandir_next(entries)
     if not entry then break end
-    local fd = fs_open(dir .. '/' .. entry, 'r', 438)
-    if fd then
-      local stat = uv.fs_fstat(fd)
-      local content = stat and (uv.fs_read(fd, stat.size, 0) or '') or ''
-      fs_close(fd)
-      local pid = tonumber(content)
-      if pid and not M.pid_is_alive(pid) then
-        out[#out + 1] = entry
+    if not entry:find('%.reap$') and not entry:find('%.stale%.') then
+      local fd = fs_open(dir .. '/' .. entry, 'r', 438)
+      if fd then
+        local stat = uv.fs_fstat(fd)
+        local content = stat and (uv.fs_read(fd, stat.size, 0) or '') or ''
+        fs_close(fd)
+        local pid = tonumber(content)
+        if pid and not M.pid_is_alive(pid) then
+          out[#out + 1] = entry
+        end
       end
     end
   end

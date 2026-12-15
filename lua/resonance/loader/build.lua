@@ -520,7 +520,10 @@ function M.run_build(name, dir, build_task, curr_hash, on_done)
         -- It used to report the build as succeeded straight away. The
         -- loader took that as "the build is done" and ran setup() against
         -- the tree the other session was still building.
-        report('running', 'Building ' .. count() .. ' ' .. name .. ': waiting for another Neovim session', name)
+        local wait_reason = builds.holds_lock(name)
+          and 'waiting for previous build to exit'
+          or 'waiting for another Neovim session'
+        report('running', 'Building ' .. count() .. ' ' .. name .. ': ' .. wait_reason, name)
         local async = get_async()
         local deadline = uv.hrtime() + builds.HARD_TIMEOUT_MS * 1e6
         while not locked do

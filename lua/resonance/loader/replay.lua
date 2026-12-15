@@ -191,13 +191,16 @@ function M.replay_for_buffer(buf)
   M.ensure_tracker()
   local api_exec = exec_autocmds
 
-  -- A buffer with a name that exists on disk was read; one without was
-  -- created new.
+  -- A buffer naming an existing file on disk was read; one naming a path that
+  -- does not exist yet is a new file. Directories and unnamed buffers fire
+  -- neither read events nor BufNewFile.
   local name = api.nvim_buf_get_name(buf)
   local is_file = false
+  local is_new_file = false
   if name ~= '' then
     local stat = uv.fs_stat(name)
     is_file = stat ~= nil and stat.type == 'file'
+    is_new_file = stat == nil
   end
 
   -- Fire one event once per trigger group that has not run for this buffer.
@@ -252,7 +255,7 @@ function M.replay_for_buffer(buf)
   if is_file then
     fire_groups('BufReadPre')
     fire_groups('BufReadPost')
-  else
+  elseif is_new_file then
     fire_groups('BufNewFile')
   end
 
@@ -352,7 +355,13 @@ local function fire_new_groups(event, target, data, existing, buf)
       target.group = group
       target.data = data
       target.modeline = false
-      exec_autocmds(event, target)
+      local ok, err = pcall(exec_autocmds, event, target)
+      if not ok then
+        utils.notify(
+          'Replay error for ' .. event .. ' (' .. tostring(autocmd.group_name or group) .. '): ' .. tostring(err),
+          vim_log_levels.ERROR
+        )
+      end
       if buf and not nvim_buf_is_valid(buf) then
         prune_buf(buf)
         break

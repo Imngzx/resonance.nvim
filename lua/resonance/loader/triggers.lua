@@ -189,8 +189,9 @@ end
 ---   stubs that must go before the plugin's setup runs
 ---@param restore_before_setup? function[] list the restore callback is added to,
 ---   so stubs removed before :packadd can be put back if :packadd fails
+---@param name? string the plugin, for error messages
 ---@return function[] teardown callbacks that remove the registered commands
-function M.register_cmd(config, load_now, before_setup, restore_before_setup)
+function M.register_cmd(config, load_now, before_setup, restore_before_setup, name)
   local teardown = {}
   if not config.cmd then return teardown end
 
@@ -223,6 +224,11 @@ function M.register_cmd(config, load_now, before_setup, restore_before_setup)
     end
     if cmd_opts.nargs == 0 and user_opts and user_opts.complete == nil then
       cmd_opts.complete = nil
+    end
+    -- Neovim rejects specifying both 'range' and 'count'. Drop the default
+    -- range when the user supplied 'count' without an explicit 'range'.
+    if user_opts and user_opts.count ~= nil and user_opts.range == nil then
+      cmd_opts.range = nil
     end
 
     if cmd then
@@ -276,26 +282,30 @@ function M.register_cmd(config, load_now, before_setup, restore_before_setup)
           utils.notify('Execution failed: ' .. tostring(err), vim_log_levels.ERROR)
         end
       end
-      create_user_command(cmd, stub, cmd_opts)
-
-      -- The stub owns the command name, so it has to go before the
-      -- plugin's setup runs -- otherwise the plugin's own
-      -- nvim_create_user_command() for that name fails.
-      local remove = function()
-        pcall(del_user_command, cmd)
-      end
-      local restore = function()
-        if vim.fn.exists(':' .. cmd) ~= 2 then
-          pcall(create_user_command, cmd, stub, cmd_opts)
+      local ok, err = pcall(create_user_command, cmd, stub, cmd_opts)
+      if ok then
+        -- The stub owns the command name, so it has to go before the
+        -- plugin's setup runs -- otherwise the plugin's own
+        -- nvim_create_user_command() for that name fails.
+        local remove = function()
+          pcall(del_user_command, cmd)
         end
-      end
-      if before_setup then
-        before_setup[#before_setup + 1] = remove
-        if restore_before_setup then
-          restore_before_setup[#restore_before_setup + 1] = restore
+        local restore = function()
+          if vim.fn.exists(':' .. cmd) ~= 2 then
+            pcall(create_user_command, cmd, stub, cmd_opts)
+          end
+        end
+        if before_setup then
+          before_setup[#before_setup + 1] = remove
+          if restore_before_setup then
+            restore_before_setup[#restore_before_setup + 1] = restore
+          end
+        else
+          teardown[#teardown + 1] = remove
         end
       else
-        teardown[#teardown + 1] = remove
+        utils.notify("Invalid command '" .. tostring(cmd) .. "' for " .. (name or 'plugin') ..
+          ': ' .. tostring(err), vim_log_levels.ERROR)
       end
     end
   end
@@ -451,10 +461,15 @@ function M.register_keys(config, load_now, name)
 
         if rhs then
           local feed_mode = (opts.remap == true or opts.noremap == false) and 'm' or 'n'
+          local rhs_ok, rhs_err
           if is_expr then
             local evaluated
             if type(rhs) == 'function' then
-              evaluated = rhs()
+              rhs_ok, evaluated = pcall(rhs)
+              if not rhs_ok then
+                rhs_err = evaluated
+                evaluated = nil
+              end
             elseif type(rhs) == 'string' then
               local eval_ok, res = pcall(nvim_eval, rhs)
               if eval_ok then
@@ -473,7 +488,7 @@ function M.register_keys(config, load_now, name)
               end
             end
           elseif type(rhs) == 'function' then
-            rhs()
+            rhs_ok, rhs_err = pcall(rhs)
           elseif type(rhs) == 'string' then
             local term_key = replace_termcodes(rhs, true, false, true)
             -- The keys must be remapped only when the mapping was set up
@@ -482,7 +497,12 @@ function M.register_keys(config, load_now, name)
             -- the same rule: 'n' for noremap, 'm' for remap.
             feedkeys(term_key, feed_mode, false)
           end
-          if config.restore_keys ~= false then set_keymap(mode, lhs, rhs, restore_opts) end
+          if config.restore_keys ~= false and (not is_buffer or api.nvim_buf_is_valid(target_buf)) then
+            set_keymap(mode, lhs, rhs, restore_opts)
+          end
+          if rhs_ok == false then
+            error(rhs_err, 0)
+          end
         else
           local term_key = replace_termcodes(lhs, true, false, true)
           feedkeys(term_key, 'i', false)
@@ -563,7 +583,7 @@ function M.register_all(config, load_now, group, name)
   -- a real user command, so it owns the name: the plugin's own
   -- nvim_create_user_command() for that name would fail, and the command
   -- would be gone once the stub was torn down.
-  collect(M.register_cmd(config, load_now, before_setup, restore_before_setup))
+  collect(M.register_cmd(config, load_now, before_setup, restore_before_setup, name))
 
   register_event_autocmds(config, load_now, group, name)
   collect(M.register_keys(config, load_now, name))

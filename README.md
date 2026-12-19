@@ -29,7 +29,7 @@
 
 <https://github.com/user-attachments/assets/8368c47b-5f0c-47ab-8037-dd1d22920435>
 
-![Preview Image](https://github.com/user-attachments/assets/61066efd-71df-4499-af05-2b8984015ad3)
+![Preview Image](https://github.com/user-attachments/assets/efc09364-9139-4d2d-8d10-5ef5531a8201)
 
 | ![Build notifications](https://github.com/user-attachments/assets/36ec5afb-23c4-4c3f-a1ae-88eaac56a88f) | ![DAG UI](https://github.com/user-attachments/assets/985d85a1-6fc4-4a6f-81f5-213ce737f12e) |
 | -------------- | --------------- |
@@ -502,6 +502,7 @@ fire `VeryLazy` themselves; delete the call from your config.
 - `C` : Restore plugin under cursor to its `nvim-pack-lock.json` revision.
 
 All panel keybindings can be customized or disabled via `ui.keys` in `setup()` (`:h resonance-ui-keys`).
+
 - `q` / Esc : Quit.
 
 ## License
